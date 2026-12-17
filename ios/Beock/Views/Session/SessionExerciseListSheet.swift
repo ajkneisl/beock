@@ -1,0 +1,86 @@
+import BeockKit
+import SwiftUI
+
+/// Every exercise in the session as a compact row. Tap to jump; swipe to skip.
+struct SessionExerciseListSheet: View {
+    var slots: [PlanSlot]
+    var session: WorkoutSession
+    var focusedSlotID: UUID?
+    var skipped: Set<UUID>
+    var weightFor: (PlanSlot) -> Double?
+    var onJump: (PlanSlot) -> Void
+    var onToggleSkip: (PlanSlot) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List(slots) { slot in
+                Button {
+                    onJump(slot)
+                    dismiss()
+                } label: {
+                    row(slot)
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(slot.id == focusedSlotID ? Theme.voltFill : Theme.card)
+                .swipeActions {
+                    let isSkipped = skipped.contains(slot.id)
+                    Button(isSkipped ? "Unskip" : "Skip") { onToggleSkip(slot) }
+                        .tint(isSkipped ? .gray : .orange)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.black)
+            .navigationTitle("Exercises")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func row(_ slot: PlanSlot) -> some View {
+        let done = session.sets(for: slot).count
+        let isSkipped = skipped.contains(slot.id)
+        let complete = done >= slot.sets
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    if let group = slot.supersetGroup {
+                        SessionTag(text: group, tint: .purple)
+                    }
+                    Text(slot.displayName)
+                        .font(.headline)
+                        .foregroundStyle(slot.id == focusedSlotID ? Theme.volt : .primary)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 6) {
+                    Text(slot.targetLabel)
+                    if let weight = weightFor(slot) {
+                        Text("·")
+                        Text("\(weight.weightString) lb")
+                    }
+                    if isSkipped {
+                        Text("· Skipped")
+                    }
+                }
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 3) {
+                ForEach(0..<max(slot.sets, done), id: \.self) { index in
+                    Image(systemName: index < done ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(index < done ? Theme.volt : Color.secondary)
+                }
+            }
+            .font(.subheadline)
+        }
+        .frame(minHeight: 52)
+        .contentShape(.rect)
+        .opacity(isSkipped && !complete ? 0.5 : 1)
+    }
+}

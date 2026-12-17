@@ -1,0 +1,1007 @@
+import BeockKit
+import SwiftData
+import SwiftUI
+
+/// Live workout logging, laid out like a Fitness custom strength workout: one exercise at a time
+/// filling the screen (set chips, tall rep and weight tiles), and a floating bar with pause, the
+/// elapsed clock and the next button.
+struct SessionView: View {
+    @Environment(\.modelContext) private var context
+    @Environment(AppState.self) private var appState
+    @Environment(AppSettings.self) private var settings
+    @Environment(SyncService.self) private var sync
+    @Environment(RestTimer.self) private var restTimer
+    @Environment(PhoneWatchBridge.self) private var watch
+
+    @Bindable var session: WorkoutSession
+    @State private var focusedSlotID: UUID?
+    @State private var draftWeight: Double = 0
+    @State private var draftReps: Int = 8
+    @State private var skipped: Set<UUID> = []
+    @State private var editingSet: SetLog?
+    @State private var entry: SessionEntryField?
+    @State private var showList = false
+    @State private var confirmFinish = false
+    @State private var confirmDiscard = false
+    @State private var summary: SessionSummary?
+    /// Finished on this phone (not on the watch), so the effort rating is asked here.
+    @State private var finishedHere = false
+    @State private var page = 0
+
+
+    private var slots: [PlanSlot] { session.day?.activeSlots ?? [] }
+    private var focusedSlot: PlanSlot? { slots.first { $0.id == focusedSlotID } }
+    private var isResting: Bool { restTimer.isRunning }
+    private var readyToFinish: Bool {
+        !isResting && !session.sets.isEmpty && nextIncompleteSlot(after: nil) == nil
+    }
+
+    /// What the Lock Screen / Dynamic Island shows. Built only from stable values (no `.now`), so
+    /// it changes only when something on screen does.
+    private var liveActivityState: WorkoutActivityAttributes.ContentState? {
+        guard summary == nil, let slot = focusedSlot else { return nil }
+        let restEnd = restTimer.startedAt.map { $0.addingTimeInterval(TimeInterval(restTimer.targetSeconds)) }
+        return .init(
+            exerciseName: slot.displayName,
+            equipment: slot.exercise.map { SessionEquipment.name($0.equipment) } ?? "",
+            setNumber: min(session.sets(for: slot).count + 1, slot.sets),
+            setCount: slot.sets,
+            reps: draftReps,
+            weight: draftWeight,
+            perSide: slot.exercise?.perSide == true,
+            setsDone: session.sets.count,
+            setsTotal: max(session.sets.count, slots.filter { !skipped.contains($0.id) }.reduce(0) { $0 + $1.sets }),
+            elapsedStart: session.startedAt.addingTimeInterval(restTimer.workoutPausedTotal),
+            restStart: restTimer.startedAt,
+            restEnd: restEnd,
+            pausedAt: restTimer.workoutPausedAt,
+            next: isResting ? "Next: \(slot.displayName)" : nextLabel(after: slot),
+            allDone: readyToFinish
+        )
+    }
+
+    /// The workout as the watch mirrors it.
+    private var liveState: WatchLiveSession? {
+        let restEnd = restTimer.startedAt.map { $0.addingTimeInterval(TimeInterval(restTimer.targetSeconds)) }
+        return WatchLiveSession(session: session, restStartedAt: restTimer.startedAt, restEndsAt: restEnd,
+                                pausedAt: restTimer.workoutPausedAt, pausedTotal: restTimer.workoutPausedTotal)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let summary {
+                SessionSummaryView(
+                    summary: summary,
+                    onEffort: finishedHere ? { [id = session.id] score in watch.recordEffort(sessionID: id, score: score) } : nil
+                ) { appState.activeSession = nil }
+            } else {
+                workout
+            }
+        }
+        .preferredColorScheme(.dark)
+        .confirmationDialog("Finish workout?", isPresented: $confirmFinish, titleVisibility: .visible) {
+            Button("Finish") { finish() }
+        } message: {
+            Text(finishMessage)
+        }
+        .confirmationDialog("Discard workout?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard", role: .destructive) { discard() }
+        }
+        .sheet(item: $editingSet) { set in
+            EditSetSheet(set: set)
+                .presentationDetents([.height(300)])
+        }
+        .sheet(isPresented: $showList) {
+            SessionExerciseListSheet(
+                slots: slots,
+                session: session,
+                focusedSlotID: focusedSlotID,
+                skipped: skipped,
+                weightFor: plannedWeight,
+                onJump: { slot in
+                    skipped.remove(slot.id)
+                    focus(slot)
+                    page = 0
+                },
+                onToggleSkip: toggleSkip
+            )
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $entry) { field in
+            entrySheet(field)
+                .presentationDetents([.height(320)])
+        }
+        .onAppear {
+            restTimer.attach(workout: session.id)
+            watch.restoreTimer(for: session.id)
+            if focusedSlotID == nil { focus(nextIncompleteSlot(after: nil) ?? slots.first) }
+            Task { await RestTimer.requestPermission() }
+        }
+        .onChange(of: liveState, initial: true) { _, state in
+            if let state { watch.sendLive(state) }
+        }
+        .onChange(of: watch.remoteSetsRevision) { followWatch() }
+        .onChange(of: session.endedAt) { _, ended in
+            // Finished on the watch.
+            if ended != nil, summary == nil { showFinished() }
+        }
+        .onChange(of: liveActivityState, initial: true) { _, state in
+            guard let state else { return }
+            LiveActivityController.update(sessionID: session.id, dayName: session.day?.name ?? "Workout", state: state)
+        }
+    }
+
+    // MARK: Layout
+
+    private var workout: some View {
+        VStack(spacing: 0) {
+            topBar
+            TabView(selection: $page) {
+                mainPage.tag(0)
+                SessionSetLogPage(slot: focusedSlot, session: session) { editingSet = $0 }
+                    .tag(1)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .always))
+        }
+        .safeAreaInset(edge: .bottom) { bottomBar }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Menu {
+                Button("Minimize", systemImage: "chevron.down") { appState.activeSession = nil }
+                if let slot = focusedSlot, !isResting {
+                    Button("Skip Exercise", systemImage: "forward") { toggleSkip(slot) }
+                }
+                Button("Discard", systemImage: "trash", role: .destructive) { confirmDiscard = true }
+            } label: {
+                Image(systemName: "figure.strengthtraining.traditional")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(Theme.volt)
+                    .frame(width: 50, height: 50)
+                    .background(Theme.voltFill, in: .circle)
+            }
+
+            Spacer(minLength: 0)
+
+            HStack(spacing: 16) {
+                stat("\(session.sets.count)", "sets")
+                stat(volume.formatted(.number.notation(.compactName)), "lb")
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 50)
+            .background(Theme.raised, in: .capsule)
+
+            Spacer(minLength: 0)
+
+            Button { confirmFinish = true } label: {
+                Text("End")
+                    .font(.headline)
+                    .foregroundStyle(.red)
+                    .frame(width: 64, height: 50)
+                    .background(Theme.raised, in: .capsule)
+            }
+            .disabled(session.sets.isEmpty)
+            .opacity(session.sets.isEmpty ? 0.4 : 1)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private func stat(_ value: String, _ unit: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text(value)
+                .font(.system(size: 24, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+            Text(unit.uppercased())
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.volt)
+        }
+    }
+
+    @ViewBuilder
+    private var mainPage: some View {
+        if isResting {
+            SessionRestPanel(
+                nextSlot: readyToFinishAfterRest ? nil : focusedSlot,
+                session: session,
+                nextWeight: draftWeight,
+                nextReps: draftReps,
+                onExtend: { restTimer.extend(by: 15) },
+                onSkip: { restTimer.stop() }
+            )
+        } else if let slot = focusedSlot {
+            SessionExercisePanel(
+                slot: slot,
+                session: session,
+                isSkipped: skipped.contains(slot.id),
+                weight: $draftWeight,
+                reps: $draftReps,
+                nextLabel: nextLabel(after: slot),
+                onEdit: { entry = $0 },
+                onEditSet: { editingSet = $0 },
+                onList: { showList = true }
+            )
+        } else {
+            VStack(spacing: 12) {
+                Spacer()
+                Text("No exercises")
+                    .font(.title2.weight(.semibold))
+                Button("Discard", role: .destructive) { confirmDiscard = true }
+                    .font(.headline)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var readyToFinishAfterRest: Bool { nextIncompleteSlot(after: nil) == nil }
+
+    private var bottomBar: some View {
+        HStack(spacing: 12) {
+            Button { restTimer.toggleWorkoutPause() } label: {
+                Image(systemName: restTimer.isWorkoutPaused ? "play.fill" : "pause.fill")
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 64, height: 64)
+                    .background(Theme.raised, in: .circle)
+            }
+            .accessibilityLabel(restTimer.isWorkoutPaused ? "Resume" : "Pause")
+
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: restTimer.isWorkoutPaused)) { context in
+                Text(ElapsedFormat.string(restTimer.workoutElapsed(since: session.startedAt, at: context.date)))
+                    .font(.system(size: 40, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .foregroundStyle(restTimer.isWorkoutPaused ? Theme.timer.opacity(0.45) : Theme.timer)
+                    .frame(maxWidth: .infinity)
+            }
+
+            Button(action: advance) {
+                Image(systemName: readyToFinish ? "flag.checkered" : "arrow.right")
+                    .font(.title.weight(.bold))
+                    .foregroundStyle(Theme.volt)
+                    .frame(width: 64, height: 64)
+                    .background(Theme.voltFill, in: .circle)
+            }
+            .accessibilityLabel(readyToFinish ? "Finish" : isResting ? "Skip rest" : "Log set")
+            .disabled(focusedSlot == nil && !isResting)
+        }
+        .padding(8)
+        .background(Theme.card, in: .capsule)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 4)
+    }
+
+    @ViewBuilder
+    private func entrySheet(_ field: SessionEntryField) -> some View {
+        switch field {
+        case .reps:
+            SessionWheelEntrySheet(
+                unit: "reps",
+                values: Array(0...60).map(Double.init),
+                value: Binding(get: { Double(draftReps) }, set: { draftReps = Int($0) })
+            )
+        case .weight:
+            SessionWheelEntrySheet(unit: weightUnit, values: weightValues, value: $draftWeight)
+        }
+    }
+
+    private var weightUnit: String { focusedSlot?.exercise?.perSide == true ? "lb/side" : "lb" }
+
+    /// The weights the machine can be set to, from its starting weight.
+    private var weightValues: [Double] {
+        let steps = focusedSlot?.exercise?.weightSteps ?? WeightSteps(start: 0, step: 5)
+        var values = steps.values(through: max(1000, draftWeight + steps.step * 10))
+        if !values.contains(draftWeight) { values.append(draftWeight); values.sort() }
+        return values
+    }
+
+    // MARK: Derived text
+
+    private var volume: Double {
+        session.sets.reduce(0) { $0 + $1.weight * Double($1.reps ?? 0) }
+    }
+
+    private var finishMessage: String {
+        let missed = slots.filter { session.sets(for: $0).isEmpty }.map(\.displayName)
+        let base = "\(session.sets.count) sets"
+        return missed.isEmpty ? base : base + ". Not logged: " + missed.joined(separator: ", ")
+    }
+
+    private func nextLabel(after slot: PlanSlot) -> String {
+        let doneAfterThis = session.sets(for: slot).count + 1
+        if let partner = supersetPartner(of: slot),
+           session.sets(for: partner).count < min(doneAfterThis, partner.sets) {
+            return "Next: \(partner.displayName)"
+        }
+        let remainingElsewhere = slots.contains {
+            $0.id != slot.id && !skipped.contains($0.id) && session.sets(for: $0).count < $0.sets
+        }
+        if doneAfterThis >= slot.sets && !remainingElsewhere { return "Next: Finish" }
+        return "Next: Recovery \(slot.restSeconds.clockString)"
+    }
+
+    /// Weight shown for a slot in the list: the draft if focused, else what was logged or advised.
+    private func plannedWeight(_ slot: PlanSlot) -> Double? {
+        if slot.id == focusedSlotID { return draftWeight }
+        if let last = session.sets(for: slot).last { return last.weight }
+        return slot.advice(excluding: session).prefill.first?.weight
+    }
+
+    // MARK: Actions
+
+    private func advance() {
+        restTimer.resumeWorkout()
+        if isResting {
+            restTimer.stop()
+            return
+        }
+        if readyToFinish {
+            confirmFinish = true
+            return
+        }
+        guard let slot = focusedSlot else { return }
+        log(slot)
+    }
+
+    private func toggleSkip(_ slot: PlanSlot) {
+        if skipped.contains(slot.id) {
+            skipped.remove(slot.id)
+            return
+        }
+        skipped.insert(slot.id)
+        if slot.id == focusedSlotID, let next = nextIncompleteSlot(after: slot) {
+            focus(next)
+        }
+    }
+
+    private func focus(_ slot: PlanSlot?) {
+        focusedSlotID = slot?.id
+        loadDraft()
+    }
+
+    /// Prefill: within the session follow what you just did; otherwise use the progression advice.
+    private func loadDraft() {
+        guard let slot = focusedSlot else { return }
+        let done = session.sets(for: slot)
+        let advice = slot.advice(excluding: session)
+        let index = min(done.count, max(advice.prefill.count - 1, 0))
+        let prefill = advice.prefill.indices.contains(index)
+            ? advice.prefill[index] : SetPrefill(weight: nil, reps: slot.repMin)
+        draftWeight = done.last?.weight ?? prefill.weight ?? slot.exercise?.baseWeight ?? 0
+        draftReps = prefill.reps
+    }
+
+    private func log(_ slot: PlanSlot) {
+        let now = Date.now
+        let previous = session.sets.map(\.completedAt).max()
+        let rest = previous.map { Int(now.timeIntervalSince($0)) }.flatMap { $0 < 15 * 60 ? $0 : nil }
+        let set = SetLog(
+            session: session, slot: slot, setNumber: session.sets(for: slot).count + 1,
+            weight: draftWeight, reps: draftReps, restSeconds: rest, completedAt: now
+        )
+        context.insert(set)
+        session.touch()
+        try? context.save()
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        page = 0
+
+        // Superset: hand off to the partner before resting.
+        if let partner = supersetPartner(of: slot),
+           session.sets(for: partner).count < min(session.sets(for: slot).count, partner.sets) {
+            restTimer.stop()
+            focus(partner)
+            return
+        }
+
+        if session.sets(for: slot).count >= slot.sets {
+            if let next = nextIncompleteSlot(after: slot) {
+                restTimer.start(target: slot.restSeconds, notify: !watch.isTrackedOnWatch(session.id))
+                focus(next)
+            } else {
+                // Everything is logged: skip the rest and go straight to Finish.
+                restTimer.stop()
+                loadDraft()
+            }
+        } else {
+            restTimer.start(target: slot.restSeconds, notify: !watch.isTrackedOnWatch(session.id))
+            if let group = slot.supersetGroup,
+               let first = slots.first(where: { $0.supersetGroup == group }), first.id != slot.id {
+                focus(first)
+            } else {
+                loadDraft()
+            }
+        }
+    }
+
+    private func supersetPartner(of slot: PlanSlot) -> PlanSlot? {
+        guard let group = slot.supersetGroup else { return nil }
+        let members = slots.filter { $0.supersetGroup == group }
+        guard let index = members.firstIndex(where: { $0.id == slot.id }) else { return nil }
+        return members.count > 1 ? members[(index + 1) % members.count] : nil
+    }
+
+    private func nextIncompleteSlot(after slot: PlanSlot?) -> PlanSlot? {
+        let start = slot.flatMap { s in slots.firstIndex { $0.id == s.id } }.map { $0 + 1 } ?? 0
+        let ordered = Array(slots[start...]) + Array(slots[..<start])
+        return ordered.first { !skipped.contains($0.id) && session.sets(for: $0).count < $0.sets }
+    }
+
+    /// The watch logged, edited or undid a set: move to where the workout is now, using the same
+    /// rules as logging here.
+    private func followWatch() {
+        guard summary == nil, session.isActive else { return }
+        guard let slot = session.orderedSets.last?.slot, slots.contains(where: { $0.id == slot.id }) else {
+            focus(nextIncompleteSlot(after: nil) ?? slots.first)
+            return
+        }
+        page = 0
+        if let partner = supersetPartner(of: slot),
+           session.sets(for: partner).count < min(session.sets(for: slot).count, partner.sets) {
+            focus(partner)
+        } else if session.sets(for: slot).count >= slot.sets {
+            focus(nextIncompleteSlot(after: slot) ?? slot)
+        } else if let group = slot.supersetGroup, let first = slots.first(where: { $0.supersetGroup == group }) {
+            focus(first)
+        } else {
+            focus(slot)
+        }
+    }
+
+    /// The watch saved the workout (and recorded it to Health): show the summary here as well.
+    private func showFinished() {
+        let active = restTimer.workoutElapsed(since: session.startedAt, at: session.endedAt ?? .now)
+        restTimer.stop()
+        restTimer.resumeWorkout()
+        summary = SessionSummary(session: session, slots: slots, duration: active)
+        LiveActivityController.end(sessionID: session.id)
+        Task {
+            await sync.syncNow(context: context, settings: settings)
+            watch.sendPlan(context: context)
+        }
+    }
+
+    private func finish() {
+        let active = restTimer.workoutElapsed(since: session.startedAt)
+        restTimer.stop()
+        restTimer.resumeWorkout()
+        session.endedAt = .now
+        session.touch()
+        try? context.save()
+        finishedHere = true
+        summary = SessionSummary(session: session, slots: slots, duration: active)
+        LiveActivityController.end(sessionID: session.id)
+        // Finished by the user: written to Health once, by the watch if it is recording this
+        // workout, otherwise here.
+        watch.recordFinishedWorkout(id: session.id, startedAt: session.startedAt, endedAt: session.endedAt ?? .now,
+                                    setTimes: session.sets.map(\.completedAt))
+        Task {
+            await sync.syncNow(context: context, settings: settings)
+            watch.sendPlan(context: context)
+        }
+    }
+
+    private func discard() {
+        if var state = liveState {
+            state.discarded = true
+            watch.sendLive(state)
+        }
+        LiveActivityController.end(sessionID: session.id)
+        restTimer.stop()
+        restTimer.resumeWorkout()
+        context.deleteSynced(session)
+        try? context.save()
+        appState.activeSession = nil
+    }
+}
+
+enum SessionEntryField: String, Identifiable {
+    case reps, weight
+    var id: String { rawValue }
+}
+
+// MARK: - Exercise
+
+/// One exercise filling the screen: name and tags, a chip per set, then two tall tiles for reps
+/// and weight with big +/- targets, and what comes next.
+private struct SessionExercisePanel: View {
+    var slot: PlanSlot
+    var session: WorkoutSession
+    var isSkipped: Bool
+    @Binding var weight: Double
+    @Binding var reps: Int
+    var nextLabel: String
+    var onEdit: (SessionEntryField) -> Void
+    var onEditSet: (SetLog) -> Void
+    var onList: () -> Void
+
+    private var steps: WeightSteps { slot.exercise?.weightSteps ?? WeightSteps(start: 0, step: 5) }
+    private var perSide: Bool { slot.exercise?.perSide == true }
+
+    var body: some View {
+        let done = session.sets(for: slot)
+        let advice = slot.advice(excluding: session)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(slot.displayName)
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.6)
+                    HStack(spacing: 8) {
+                        if let exercise = slot.exercise {
+                            Text(SessionEquipment.name(exercise.equipment))
+                                .foregroundStyle(Theme.volt)
+                        }
+                        if let group = slot.supersetGroup {
+                            SessionTag(text: "SS \(group)", tint: .purple)
+                        }
+                        if case let .increase(from, to) = advice.kind, done.isEmpty {
+                            SessionTag(text: "+\((to - from).weightString) lb", tint: Theme.volt, symbol: "arrow.up")
+                        }
+                        if isSkipped {
+                            SessionTag(text: "Skipped", tint: .secondary)
+                        }
+                    }
+                    .font(.headline)
+                }
+                Spacer(minLength: 0)
+                Button(action: onList) {
+                    Image(systemName: "list.bullet")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 50, height: 50)
+                        .background(Theme.raised, in: .circle)
+                }
+                .accessibilityLabel("Exercises")
+            }
+
+            SessionSetStrip(planned: slot.sets, done: done, targets: advice.prefill.map(\.weight),
+                            onEdit: onEditSet)
+
+            SessionValueTile(
+                label: done.count < slot.sets ? "REPS · SET \(done.count + 1) OF \(slot.sets)" : "REPS · EXTRA SET",
+                value: "\(reps)", unit: "reps", detail: "Target \(slot.repRangeLabel)",
+                onTap: { onEdit(.reps) },
+                onUp: { reps += 1 },
+                onDown: { reps = max(0, reps - 1) }
+            )
+            SessionValueTile(
+                label: perSide ? "WEIGHT PER SIDE" : "WEIGHT",
+                value: weight.weightString, unit: perSide ? "lb/side" : "lb", detail: lastTime,
+                onTap: { onEdit(.weight) },
+                onUp: { weight = steps.moved(weight, by: 1) },
+                onDown: { weight = steps.moved(weight, by: -1) }
+            )
+
+            Label(nextLabel, systemImage: "arrow.turn.down.right")
+                .font(.title3.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 40)
+    }
+
+    /// "Last: 135×10 · 135×9 · 135×8"
+    private var lastTime: String? {
+        guard let last = slot.lastSessionSets(excluding: session), !last.isEmpty else { return nil }
+        return "Last: " + last.map { "\($0.weight.weightString)×\($0.reps.map(String.init) ?? "?")" }
+            .joined(separator: " · ")
+    }
+}
+
+/// One chip per set: logged sets in solid volt (tap to edit), the current set outlined, the
+/// rest dim with their planned weight.
+private struct SessionSetStrip: View {
+    var planned: Int
+    var done: [SetLog]
+    var targets: [Double?]
+    var onEdit: (SetLog) -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<max(planned, done.count, 1), id: \.self) { index in
+                if done.indices.contains(index) {
+                    let set = done[index]
+                    Button { onEdit(set) } label: {
+                        chip(top: set.weight.weightString, bottom: "×\(set.reps.map(String.init) ?? "-")")
+                            .foregroundStyle(.black)
+                            .background(Theme.volt, in: shape)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Set \(index + 1), edit")
+                } else if index == done.count {
+                    chip(top: "SET \(index + 1)", bottom: "now")
+                        .foregroundStyle(Theme.volt)
+                        .background(Theme.voltFill, in: shape)
+                        .overlay { shape.strokeBorder(Theme.volt, lineWidth: 2) }
+                } else {
+                    chip(top: "SET \(index + 1)", bottom: target(index).map { $0.weightString } ?? "–")
+                        .foregroundStyle(.secondary)
+                        .background(Theme.raised, in: shape)
+                }
+            }
+        }
+        .frame(height: 56)
+    }
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
+
+    private func target(_ index: Int) -> Double? {
+        guard !targets.isEmpty else { return nil }
+        return targets[min(index, targets.count - 1)]
+    }
+
+    private func chip(top: String, bottom: String) -> some View {
+        VStack(spacing: 0) {
+            Text(top).font(.system(size: 17, weight: .bold, design: .rounded))
+            Text(bottom).font(.system(size: 13, weight: .semibold, design: .rounded))
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(.rect)
+    }
+}
+
+/// A tall tile for one value: label, a huge number (tap for the wheel) and big +/- buttons.
+/// Grows to share the free height with its sibling.
+private struct SessionValueTile: View {
+    var label: String
+    var value: String
+    var unit: String
+    var detail: String?
+    var onTap: () -> Void
+    var onUp: () -> Void
+    var onDown: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: onTap) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(label)
+                        .font(.caption.weight(.bold))
+                        .opacity(0.8)
+                    Spacer(minLength: 0)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(value)
+                            .font(.system(size: 104, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .minimumScaleFactor(0.35)
+                        Text(unit.uppercased())
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let detail {
+                        Text(detail)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            VStack(spacing: 8) {
+                step("plus", "Increase \(unit)", action: onUp)
+                step("minus", "Decrease \(unit)", action: onDown)
+            }
+            .frame(width: 72)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.volt)
+        .padding(14)
+        .padding(.leading, 6)
+        .frame(minHeight: 130, maxHeight: .infinity)
+        .background(Theme.voltFill, in: .rect(cornerRadius: 30, style: .continuous))
+        .sensoryFeedback(.selection, trigger: value)
+    }
+
+    private func step(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.title2.weight(.bold))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.volt.opacity(0.16), in: .rect(cornerRadius: 20, style: .continuous))
+                .contentShape(.rect)
+        }
+        .buttonRepeatBehavior(.enabled)
+        .accessibilityLabel(label)
+    }
+}
+
+// MARK: - Rest
+
+/// Rest filling the screen: a countdown ring, what's next, and +15s / Skip.
+private struct SessionRestPanel: View {
+    var nextSlot: PlanSlot?
+    var session: WorkoutSession
+    var nextWeight: Double
+    var nextReps: Int
+    var onExtend: () -> Void
+    var onSkip: () -> Void
+    @Environment(RestTimer.self) private var restTimer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Recovery")
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                Spacer()
+                if restTimer.isWorkoutPaused {
+                    SessionTag(text: "Paused", tint: Theme.timer, symbol: "pause.fill")
+                }
+            }
+
+            TimelineView(.periodic(from: .now, by: 0.1)) { context in
+                ZStack {
+                    Circle()
+                        .stroke(Theme.raised, lineWidth: 18)
+                    Circle()
+                        .trim(from: 0, to: 1 - progress(at: context.date))
+                        .stroke(Theme.timer, style: StrokeStyle(lineWidth: 18, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    VStack(spacing: 2) {
+                        Text(restTimer.remaining(at: context.date).clockString)
+                            .font(.system(size: 88, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.4)
+                        Text("of \(restTimer.targetSeconds.clockString)")
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(restTimer.isWorkoutPaused ? Theme.timer.opacity(0.45) : Theme.timer)
+                    .padding(36)
+                }
+                .padding(9)
+                .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("UP NEXT")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                Text(nextSlot?.displayName ?? "Finish")
+                    .font(.title2.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if let nextSlot {
+                    Text(nextDetail(nextSlot))
+                        .font(.headline)
+                        .foregroundStyle(Theme.volt)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+            .background(Theme.card, in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
+
+            HStack(spacing: 12) {
+                restButton("+15s", action: onExtend)
+                restButton("Skip", action: onSkip)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 40)
+    }
+
+    /// 0...1 of the rest gone by, frozen while paused.
+    private func progress(at date: Date) -> Double {
+        guard let start = restTimer.startedAt, restTimer.targetSeconds > 0 else { return 1 }
+        let now = restTimer.workoutPausedAt.map { min($0, date) } ?? date
+        return min(1, max(0, now.timeIntervalSince(start) / Double(restTimer.targetSeconds)))
+    }
+
+    /// "Set 3 of 4 · 135 lb × 10"
+    private func nextDetail(_ slot: PlanSlot) -> String {
+        let done = session.sets(for: slot).count
+        let unit = slot.exercise?.perSide == true ? "lb/side" : "lb"
+        let set = done < slot.sets ? "Set \(done + 1) of \(slot.sets)" : "Extra set"
+        return "\(set) · \(nextWeight.weightString) \(unit) × \(nextReps)"
+    }
+
+    private func restButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 24, weight: .semibold, design: .rounded))
+                .foregroundStyle(Theme.volt)
+                .frame(maxWidth: .infinity)
+                .frame(height: 64)
+                .background(Theme.voltFill, in: .rect(cornerRadius: 24, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Set log page
+
+private struct SessionSetLogPage: View {
+    var slot: PlanSlot?
+    var session: WorkoutSession
+    var onEdit: (SetLog) -> Void
+
+    var body: some View {
+        if let slot {
+            let done = session.sets(for: slot)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(slot.displayName)
+                        .font(.title2.weight(.bold))
+                        .padding(.bottom, 4)
+
+                    if done.isEmpty {
+                        Text("No sets yet")
+                            .font(.headline)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 64)
+                            .background(Theme.card, in: .rect(cornerRadius: 18, style: .continuous))
+                    }
+                    ForEach(done) { set in
+                        Button { onEdit(set) } label: {
+                            HStack {
+                                Text("\(set.setNumber)")
+                                    .font(.headline.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28, alignment: .leading)
+                                ValueUnit(value: set.weight.weightString, unit: "lb", size: 24, tint: .white)
+                                Text("×").foregroundStyle(.secondary)
+                                ValueUnit(value: set.reps.map(String.init) ?? "-", unit: "reps", size: 24, tint: .white)
+                                Spacer()
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(Theme.volt)
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 60)
+                            .background(Theme.card, in: .rect(cornerRadius: 18, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if let last = slot.lastSessionSets(excluding: session), !last.isEmpty {
+                        Text("LAST TIME")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 8)
+                        Text(last.map { "\($0.weight.weightString)×\($0.reps.map(String.init) ?? "?")" }
+                            .joined(separator: "   "))
+                            .font(.title3.monospacedDigit())
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 16)
+                .padding(.bottom, 48)
+            }
+        } else {
+            Color.clear
+        }
+    }
+}
+
+// MARK: - Shared pieces
+
+struct SessionTag: View {
+    var text: String
+    var tint: Color
+    var symbol: String?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            if let symbol { Image(systemName: symbol) }
+            Text(text)
+        }
+        .font(.caption.weight(.bold))
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .foregroundStyle(tint)
+        .background(tint.opacity(0.18), in: .capsule)
+    }
+}
+
+enum SessionEquipment {
+    static func name(_ equipment: Equipment) -> String {
+        switch equipment {
+        case .machine: "Machine"
+        default: equipment.label
+        }
+    }
+}
+
+private struct SessionWheelEntrySheet: View {
+    var unit: String
+    var values: [Double]
+    @Binding var value: Double
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Picker(unit, selection: $value) {
+                ForEach(values, id: \.self) { v in
+                    Text("\(v.weightString) \(unit)").tag(v)
+                }
+            }
+            .pickerStyle(.wheel)
+            .navigationTitle(unit.capitalized)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Edit set
+
+struct EditSetSheet: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @Bindable var set: SetLog
+    @State private var weight: Double = 0
+    @State private var reps: Int = 0
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Stepper(value: $weight, in: (set.slot?.exercise?.baseWeight ?? 0)...2000,
+                            step: set.slot?.exercise?.increment ?? 5) {
+                        LabeledContent("Weight", value: "\(weight.weightString) lb")
+                    }
+                    Stepper(value: $reps, in: 0...100) {
+                        LabeledContent("Reps", value: "\(reps)")
+                    }
+                }
+                Section {
+                    Button("Delete Set", role: .destructive) {
+                        context.deleteSynced(set)
+                        try? context.save()
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("Set \(set.setNumber)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        set.weight = weight
+                        set.reps = reps
+                        set.touch()
+                        set.session?.touch()
+                        try? context.save()
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                weight = set.weight
+                reps = set.reps ?? 0
+            }
+        }
+    }
+}
+
+extension PlanSlot {
+    /// Sets from the latest earlier session that logged this slot.
+    func lastSessionSets(excluding session: WorkoutSession) -> [SetLog]? {
+        let earlier = logs.filter { $0.session != nil && $0.session?.id != session.id }
+        guard let latest = earlier.max(by: { $0.completedAt < $1.completedAt })?.session else { return nil }
+        return latest.sets(for: self)
+    }
+}

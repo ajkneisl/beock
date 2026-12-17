@@ -1,0 +1,336 @@
+import BeockKit
+import SwiftData
+import SwiftUI
+
+/// The review on Summary, cut to one suggestion for next week: the exercise, the change, and why.
+/// Tap for the full review. Before any review exists, a Generate button.
+struct ReviewSuggestion: View {
+    @Environment(\.modelContext) private var context
+    @Environment(ReviewService.self) private var reviews
+
+    @Query(sort: \WorkoutSession.startedAt, order: .reverse) private var sessions: [WorkoutSession]
+
+    private var latestWorkout: Date? {
+        sessions.first { !$0.isActive }.map { $0.endedAt ?? $0.startedAt }
+    }
+
+    var body: some View {
+        let review = reviews.current
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if review != nil {
+                    NavigationLink { ReviewDetailView() } label: { label(chevron: true) }
+                        .buttonStyle(.plain)
+                } else {
+                    label(chevron: false)
+                }
+                Spacer(minLength: 8)
+                if review != nil, reviews.isStale(latestWorkout: latestWorkout) || reviews.isGenerating {
+                    ReviewRefreshButton(compact: true)
+                }
+            }
+
+            if let review {
+                if let change = review.changes.first {
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            if !change.exercise.isEmpty {
+                                Text(change.exercise)
+                                    .font(.title3.bold())
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                            }
+                            Text(change.action)
+                                .font(.system(.title3, design: .rounded).weight(.bold))
+                                .foregroundStyle(Theme.volt)
+                                .lineLimit(1)
+                        }
+                        if !change.reason.isEmpty {
+                            Text(change.reason)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else {
+                    Text(review.summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text("One suggestion for next week, from your training.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                ReviewRefreshButton(compact: false)
+            }
+            ReviewErrorLine()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .themeCard()
+        .task {
+            if reviews.current == nil, !reviews.isGenerating { reviews.loadCached(context: context) }
+        }
+    }
+
+    /// "✦ Next Week · 2 hours ago ›"
+    private func label(chevron: Bool) -> some View {
+        HStack(spacing: 6) {
+            HStack(spacing: 4) {
+                Image(systemName: "sparkles")
+                Text("Next Week")
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.indigo)
+            if let generatedAt = reviews.generatedAt {
+                Text(generatedAt.formatted(.relative(presentation: .named)))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+// MARK: - Detail
+
+struct ReviewDetailView: View {
+    @Environment(\.modelContext) private var context
+    @Environment(HealthService.self) private var health
+    @Environment(ReviewService.self) private var reviews
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if let review = reviews.current {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(review.headline)
+                            .font(.largeTitle.bold())
+                        Text(review.summary)
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.bottom, 4)
+
+                    if !review.changes.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Next Week")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.indigo)
+                            ForEach(review.changes) { change in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    ChangeRow(change: change, large: true)
+                                    if !change.reason.isEmpty {
+                                        Text(change.reason)
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                if change.id != review.changes.last?.id {
+                                    Divider().overlay(Color.white.opacity(0.08))
+                                }
+                            }
+                        }
+                        .themeCard()
+                    }
+
+                    if !review.wins.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Wins")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.green)
+                            ForEach(review.wins, id: \.self) { WinRow(text: $0, font: .subheadline) }
+                        }
+                        .themeCard()
+                    }
+
+                    sourcesCard
+                } else {
+                    Text("No review yet.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+
+                ReviewErrorLine()
+                ReviewRefreshButton(compact: false)
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+        }
+        .navigationTitle("Review")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Exactly what the review was written from, and by whom.
+    private var sourcesCard: some View {
+        let isApple = reviews.provider == AIProvider.apple.rawValue
+        let snapshot = try? TrainingSnapshot(context: context, countingSince: AuthService.countingSince)
+        let sources = snapshot.map { ReviewSources(snapshot: $0, health: health.series, compact: isApple) }
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Based On")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            ForEach(sources?.lines ?? [], id: \.self) { line in
+                Text(line)
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let writer {
+                Text(writer)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .themeCard()
+    }
+
+    /// Who wrote it and where the data went.
+    private var writer: String? {
+        guard let generatedAt = reviews.generatedAt else { return nil }
+        let when = generatedAt.formatted(.relative(presentation: .named))
+        switch reviews.provider {
+        case "claude": return "Written by Claude \(when), from this data sent with your API key."
+        case "apple": return "Written by Apple Intelligence on this iPhone \(when). Nothing left the device."
+        default: return "Written \(when)."
+        }
+    }
+}
+
+// MARK: - Pieces
+
+/// "✦ Review >" in the tinted Health category style.
+private struct ReviewLabel: View {
+    var chevron: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "sparkles")
+            Text("Review")
+            if chevron {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(.indigo)
+    }
+}
+
+/// "Chest press        205 → 210 lb"
+private struct ChangeRow: View {
+    var change: WeeklyReviewContent.Change
+    var large = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if change.exercise.isEmpty {
+                actionText
+                Spacer(minLength: 0)
+            } else {
+                Text(change.exercise)
+                    .font(large ? .body.weight(.semibold) : .subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                actionText
+            }
+        }
+    }
+
+    private var actionText: some View {
+        Text(change.action)
+            .font(.system(large ? .body : .subheadline, design: .rounded).weight(.semibold))
+            .monospacedDigit()
+            .foregroundStyle(Theme.volt)
+            .lineLimit(1)
+    }
+}
+
+private struct WinRow: View {
+    var text: String
+    var font: Font = .footnote
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+            Text(text)
+                .foregroundStyle(.primary)
+        }
+        .font(font)
+    }
+}
+
+private struct ReviewErrorLine: View {
+    @Environment(ReviewService.self) private var reviews
+
+    var body: some View {
+        if let error = reviews.lastError {
+            Text(error)
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+    }
+}
+
+/// Generates or refreshes the review; a spinner while it runs.
+private struct ReviewRefreshButton: View {
+    @Environment(\.modelContext) private var context
+    @Environment(AppSettings.self) private var settings
+    @Environment(HealthService.self) private var health
+    @Environment(ReviewService.self) private var reviews
+
+    /// Compact is the small circular refresh in the card's corner.
+    var compact: Bool
+
+    var body: some View {
+        if compact {
+            Button(action: generate) {
+                Group {
+                    if reviews.isGenerating {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.footnote.weight(.bold))
+                    }
+                }
+                .frame(width: 30, height: 30)
+                .background(Theme.raised, in: .circle)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.indigo)
+            .disabled(reviews.isGenerating)
+            .accessibilityLabel("Refresh Review")
+        } else {
+            Button(action: generate) {
+                HStack(spacing: 6) {
+                    if reviews.isGenerating {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: reviews.current == nil ? "sparkles" : "arrow.clockwise")
+                    }
+                    Text(reviews.current == nil ? "Generate" : "Refresh")
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Theme.raised, in: .capsule)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.indigo)
+            .disabled(reviews.isGenerating)
+        }
+    }
+
+    private func generate() {
+        Task { await reviews.generate(context: context, health: health.series, settings: settings) }
+    }
+}
