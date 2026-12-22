@@ -29,6 +29,8 @@ final class PhoneWatchBridge: NSObject, WCSessionDelegate {
     @ObservationIgnored private var launchedWatchApp: Set<UUID> = []
     /// Kept on disk, so a relaunch can't make both devices (or neither) write a workout.
     @ObservationIgnored private let trackedOnWatch = RecentSessionIDs(key: RecentSessionIDs.trackedOnWatch)
+    /// Workouts recorded by a watch that can't save an effort rating (before watchOS 11).
+    @ObservationIgnored private let effortUnsupported = RecentSessionIDs(key: RecentSessionIDs.effortUnsupported)
     @ObservationIgnored private let writtenToHealth = RecentSessionIDs(key: RecentSessionIDs.writtenToHealth)
     @ObservationIgnored private let abandoned = RecentSessionIDs(key: RecentSessionIDs.abandoned)
     @ObservationIgnored private let closed = RecentSessionIDs(key: RecentSessionIDs.closed)
@@ -72,6 +74,12 @@ final class PhoneWatchBridge: NSObject, WCSessionDelegate {
     /// Whether the watch is recording this workout to Health (then it writes it, not the phone).
     func isTrackedOnWatch(_ id: UUID) -> Bool { trackedOnWatch.contains(id) }
 
+    /// Whether an effort rating for this workout can be saved. Not when the watch writes the
+    /// workout and is too old to save one with it.
+    func canRateEffort(_ id: UUID) -> Bool {
+        !(trackedOnWatch.contains(id) && effortUnsupported.contains(id))
+    }
+
     /// The user finished this workout (here, or on a watch that wasn't recording it): write it to
     /// Health from the phone, unless the watch is recording it or it was written already.
     func recordFinishedWorkout(id: UUID, startedAt: Date, endedAt: Date, setTimes: [Date]) {
@@ -108,14 +116,20 @@ final class PhoneWatchBridge: NSObject, WCSessionDelegate {
         }
     }
 
+    /// Fills in what the phone's own copy of a workout doesn't hold, so it matches the watch's.
+    private func addWatchFlags(to state: inout WatchLiveSession) {
+        state.trackedOnWatch = trackedOnWatch.contains(state.id)
+        state.effortUnsupported = effortUnsupported.contains(state.id) ? true : nil
+        if state.endedAt != nil, abandoned.contains(state.id) { state.abandoned = true }
+    }
+
     /// Sends the phone's copy of the open workout, unless it is what the watch just sent.
     func sendLive(_ state: WatchLiveSession) {
         var state = state
-        state.trackedOnWatch = trackedOnWatch.contains(state.id)
-        if state.endedAt != nil, abandoned.contains(state.id) { state.abandoned = true }
+        addWatchFlags(to: &state)
         if let last = lastState[state.id], last.sameState(as: state) { return }
         if state.isOpen && closed.contains(state.id) { return }
-        state.updatedAt = .now
+        state.stamp(after: lastState[state.id])
         lastState[state.id] = state
         if !state.isOpen { closed.insert(state.id) }
         transmit(state)
@@ -144,9 +158,8 @@ final class PhoneWatchBridge: NSObject, WCSessionDelegate {
     /// Sends a closing state as is, skipping the echo check: the watch may have missed the last one.
     func sendClosure(_ state: WatchLiveSession) {
         var state = state
-        state.trackedOnWatch = trackedOnWatch.contains(state.id)
-        if state.endedAt != nil, abandoned.contains(state.id) { state.abandoned = true }
-        state.updatedAt = .now
+        addWatchFlags(to: &state)
+        state.stamp(after: lastState[state.id])
         lastState[state.id] = state
         closed.insert(state.id)
         transmit(state)
@@ -211,7 +224,7 @@ final class PhoneWatchBridge: NSObject, WCSessionDelegate {
               !closed.contains(open.id) else { return nil }
         if let last = lastState[open.id], last.isOpen { return last }
         guard var state = WatchLiveSession(session: open), !state.isStale else { return nil }
-        state.trackedOnWatch = trackedOnWatch.contains(open.id)
+        addWatchFlags(to: &state)
         return state
     }
 
@@ -247,6 +260,7 @@ final class PhoneWatchBridge: NSObject, WCSessionDelegate {
         // The watch says whether it is recording this workout; the latest word counts.
         if !isFinal {
             if state.trackedOnWatch { trackedOnWatch.insert(id) } else { trackedOnWatch.remove(id) }
+            if state.effortUnsupported == true { effortUnsupported.insert(id) } else { effortUnsupported.remove(id) }
         }
         guard !closed.contains(id), !state.isStale else { return }
 

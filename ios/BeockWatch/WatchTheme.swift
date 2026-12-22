@@ -34,6 +34,18 @@ extension Double {
     var watchWeight: String { formatted(.number.precision(.fractionLength(0...1))) }
 }
 
+extension View {
+    /// Double tap presses this button, on watchOS 11 and later. Older watches just tap it.
+    @ViewBuilder
+    func doubleTapAction() -> some View {
+        if #available(watchOS 11, *) {
+            handGestureShortcut(.primaryAction)
+        } else {
+            self
+        }
+    }
+}
+
 /// Big yellow elapsed workout time. Drops the hundredths in always-on.
 struct ElapsedTimerText: View {
     var model: WatchSessionModel

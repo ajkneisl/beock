@@ -78,6 +78,12 @@ public struct WatchSlot: Codable, Sendable, Hashable, Identifiable {
 
     public var weightSteps: WeightSteps { WeightSteps(start: baseWeight, step: increment) }
 
+    /// "3 × 8–12 /side", as PlanSlot.targetLabel.
+    public var targetLabel: String {
+        let reps = repMin == repMax ? "\(repMin)" : "\(repMin)–\(repMax)"
+        return "\(sets) × \(reps)\(perSide ? " /side" : "")"
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id, name, sets, repMin, repMax, perSide, increment, restSeconds, supersetGroup, notes, prefill,
              isIncrease, equipment, baseWeight
@@ -202,12 +208,17 @@ public struct WatchLiveSession: Codable, Sendable, Hashable, Identifiable {
     /// Closed automatically after an hour with nothing logged, not finished by the user. Never
     /// written to Health. Optional so states from before it existed still decode.
     public var abandoned: Bool?
+    /// The watch is recording this workout but is too old to save an effort rating with it
+    /// (before watchOS 11), so the phone must not ask for one. Optional like `abandoned`.
+    public var effortUnsupported: Bool?
+    /// Exercise order and set counts changed during this workout. Nil when it follows the plan.
+    public var layout: WorkoutLayout?
     public var updatedAt: Date
 
     public init(id: UUID, dayID: UUID, startedAt: Date, sets: [WatchSet], restStartedAt: Date? = nil,
                 restEndsAt: Date? = nil, pausedAt: Date? = nil, pausedTotal: TimeInterval = 0, endedAt: Date? = nil,
                 discarded: Bool = false, trackedOnWatch: Bool = false, abandoned: Bool? = nil,
-                updatedAt: Date = .now) {
+                effortUnsupported: Bool? = nil, layout: WorkoutLayout? = nil, updatedAt: Date = .now) {
         self.id = id
         self.dayID = dayID
         self.startedAt = startedAt
@@ -220,6 +231,8 @@ public struct WatchLiveSession: Codable, Sendable, Hashable, Identifiable {
         self.discarded = discarded
         self.trackedOnWatch = trackedOnWatch
         self.abandoned = abandoned
+        self.effortUnsupported = effortUnsupported
+        self.layout = layout
         self.updatedAt = updatedAt
     }
 
@@ -232,12 +245,28 @@ public struct WatchLiveSession: Codable, Sendable, Hashable, Identifiable {
     public var isStale: Bool { isOpen && startedAt < Date.now.addingTimeInterval(-12 * 3600) }
 
     /// Equal apart from when it was sent, so a device doesn't echo back what it just received.
+    /// Rest times may differ by under a second: the phone keeps rest in whole seconds, and an echo
+    /// of that rounding could undo a +15s tapped in the meantime.
     public func sameState(as other: WatchLiveSession) -> Bool {
         var a = self
         var b = other
         a.updatedAt = .distantPast
         b.updatedAt = .distantPast
+        if Self.isClose(a.restStartedAt, b.restStartedAt), Self.isClose(a.restEndsAt, b.restEndsAt) {
+            b.restStartedAt = a.restStartedAt
+            b.restEndsAt = a.restEndsAt
+        }
         return a == b
+    }
+
+    private static func isClose(_ a: Date?, _ b: Date?) -> Bool {
+        guard let a, let b else { return a == b }
+        return abs(a.timeIntervalSince(b)) < 1
+    }
+
+    /// Marks this state as newer than `last`, even if the other device's clock runs ahead.
+    public mutating func stamp(after last: WatchLiveSession?) {
+        updatedAt = max(.now, last?.updatedAt.addingTimeInterval(0.001) ?? .distantPast)
     }
 }
 
@@ -258,6 +287,7 @@ public struct RecentSessionIDs {
     public static let trackedOnWatch = "beock.trackedOnWatch"
     public static let writtenToHealth = "beock.writtenToHealth"
     public static let abandoned = "beock.abandonedSessions"
+    public static let effortUnsupported = "beock.effortUnsupported"
 
     public init(key: String, defaults: UserDefaults = .standard) {
         self.key = key
@@ -360,7 +390,8 @@ extension WatchLiveSession {
                          reps: set.reps ?? 0, restSeconds: set.restSeconds, completedAt: set.completedAt)
             },
             restStartedAt: restStartedAt, restEndsAt: restEndsAt, pausedAt: pausedAt, pausedTotal: pausedTotal,
-            endedAt: session.endedAt, updatedAt: session.updatedAt
+            endedAt: session.endedAt, layout: session.layout.isEmpty ? nil : session.layout,
+            updatedAt: session.updatedAt
         )
     }
 
@@ -408,6 +439,12 @@ extension WatchLiveSession {
         }
         for removed in existing.values {
             context.deleteSynced(removed)
+            changed = true
+        }
+        // The queued copy of a finished workout carries no layout: keep the one already here.
+        let newLayout = layout ?? WorkoutLayout()
+        if isOpen || layout != nil, session.layout != newLayout {
+            session.layout = newLayout
             changed = true
         }
         if let endedAt, session.endedAt == nil {

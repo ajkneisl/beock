@@ -118,8 +118,11 @@ final class WatchStore: NSObject, WCSessionDelegate {
         publish(model.liveState(recording: recording, endedAt: completed.endedAt))
         closed.insert(model.id)
         send(completed)
-        // Before closing, so the screen moves straight from the workout to the rating.
-        effortPrompt = EffortPrompt(id: model.id, writtenHere: recording)
+        // Before closing, so the screen moves straight from the workout to the rating. Not asked
+        // when the watch wrote the workout but is too old to save a rating with it.
+        if !recording || WorkoutManager.canSaveEffort {
+            effortPrompt = EffortPrompt(id: model.id, writtenHere: recording)
+        }
         close()
         saveToHealth(id: model.id, startedAt: model.startedAt, setTimes: completed.sets.map(\.completedAt))
     }
@@ -263,7 +266,7 @@ final class WatchStore: NSObject, WCSessionDelegate {
     private func publish(_ state: WatchLiveSession) {
         var state = state
         if let last = lastState[state.id], last.sameState(as: state) { return }
-        state.updatedAt = .now
+        state.stamp(after: lastState[state.id])
         lastState[state.id] = state
         save(state)
         if !state.isOpen { remember(ending: state) }
@@ -315,7 +318,7 @@ final class WatchStore: NSObject, WCSessionDelegate {
         // Still open on the phone but ended here: tell it how, every time, so it closes too.
         if state.isOpen, closed.contains(id) {
             if var ending = endings.last(where: { $0.id == id }) {
-                ending.updatedAt = .now
+                ending.stamp(after: state)
                 lastState[id] = ending
                 transmit(ending)
             }

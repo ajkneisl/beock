@@ -10,6 +10,7 @@ struct WatchSessionView: View {
 
     @State private var page = Page.main
     @State private var confirmEnd = false
+    @State private var showList = false
 
     enum Page: Hashable { case controls, main, metrics }
 
@@ -28,9 +29,22 @@ struct WatchSessionView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     WorkoutCapsule(text: capsuleText, paused: model.isPaused)
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showList = true } label: {
+                        Image(systemName: "line.3.horizontal")
+                    }
+                    .foregroundStyle(WatchTheme.volt)
+                    .accessibilityLabel("Exercises")
+                }
             }
         }
         .interactiveDismissDisabled()
+        .sheet(isPresented: $showList) {
+            WatchExerciseListSheet(model: model) { index in
+                model.focus(index: index)
+                page = .main
+            }
+        }
         .confirmationDialog("End workout?", isPresented: $confirmEnd) {
             Button("Save") { save() }
                 .disabled(model.logged.isEmpty)
@@ -133,7 +147,7 @@ private struct SetPage: View {
                     Label("Done", systemImage: "checkmark")
                 }
                 .buttonStyle(VoltCapsuleButtonStyle())
-                .handGestureShortcut(.primaryAction)
+                .doubleTapAction()
                 .padding(.top, 6)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -202,38 +216,44 @@ private struct RestPage: View {
     var model: WatchSessionModel
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { context in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 1) {
+        // Only the clock and the bar redraw on the timer, so a tap on a button is never cut short.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 1) {
+                TimelineView(.periodic(from: .now, by: 0.25)) { context in
                     Text(Int(model.restRemaining(at: context.date).rounded(.up)).watchClock)
                         .font(.system(size: 30, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(WatchTheme.timer)
-                    Text("Recovery")
-                        .font(.system(size: 22, weight: .semibold))
-                    if let next = model.focusedSlot {
-                        Text("Next: \(next.name)")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+                }
+                Text("Recovery")
+                    .font(.system(size: 22, weight: .semibold))
+                if let next = model.focusedSlot {
+                    Text("Next: \(next.name)")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
 
+                TimelineView(.periodic(from: .now, by: 0.25)) { context in
                     ProgressView(value: model.restProgress(at: context.date))
                         .tint(WatchTheme.volt)
-                        .padding(.vertical, 6)
-
-                    HStack(spacing: 6) {
-                        Button("+15s") { model.extendRest(by: 15) }
-                            .buttonStyle(TileCapsuleButtonStyle())
-                        Button("Skip") { model.stopRest() }
-                            .buttonStyle(VoltCapsuleButtonStyle())
-                            .handGestureShortcut(.primaryAction)
-                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 6)
+
+                HStack(spacing: 6) {
+                    Button("+15s") {
+                        model.extendRest(by: 15)
+                        WKInterfaceDevice.current().play(.click)
+                    }
+                    .buttonStyle(TileCapsuleButtonStyle())
+                    Button("Skip") { model.stopRest() }
+                        .buttonStyle(VoltCapsuleButtonStyle())
+                        .doubleTapAction()
+                }
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollBounceBehavior(.basedOnSize)
     }
 }
 
@@ -256,7 +276,7 @@ private struct CompletePage: View {
                     Label("Finish", systemImage: "checkmark")
                 }
                 .buttonStyle(VoltCapsuleButtonStyle())
-                .handGestureShortcut(.primaryAction)
+                .doubleTapAction()
                 .padding(.top, 8)
             }
             .frame(maxWidth: .infinity, alignment: .leading)

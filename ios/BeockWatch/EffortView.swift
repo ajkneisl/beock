@@ -42,7 +42,7 @@ struct EffortView: View {
                 onDone(score)
             }
             .buttonStyle(VoltCapsuleButtonStyle())
-            .handGestureShortcut(.primaryAction)
+            .doubleTapAction()
             Button("Skip") { onDone(nil) }
                 .font(.system(size: 15))
                 .buttonStyle(.plain)

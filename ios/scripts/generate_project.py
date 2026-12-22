@@ -114,7 +114,7 @@ WATCH_SETTINGS = {
     "SDKROOT": "watchos",
     "SUPPORTED_PLATFORMS": "watchos watchsimulator",
     "TARGETED_DEVICE_FAMILY": "4",
-    "WATCHOS_DEPLOYMENT_TARGET": "26.0",
+    "WATCHOS_DEPLOYMENT_TARGET": "10.6",
 }
 
 PROJECT_DEBUG = {

@@ -17,9 +17,8 @@ final class WorkoutManager: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBui
 
     func requestAuthorization() async {
         guard HKHealthStore.isHealthDataAvailable() else { return }
-        let share: Set<HKSampleType> = [
-            HKObjectType.workoutType(), HKQuantityType(.activeEnergyBurned), HKQuantityType(.workoutEffortScore),
-        ]
+        var share: Set<HKSampleType> = [HKObjectType.workoutType(), HKQuantityType(.activeEnergyBurned)]
+        if #available(watchOS 11, *) { share.insert(HKQuantityType(.workoutEffortScore)) }
         let read: Set<HKObjectType> = [HKQuantityType(.heartRate), HKQuantityType(.activeEnergyBurned), HKObjectType.workoutType()]
         do {
             try await store.requestAuthorization(toShare: share, read: read)
@@ -121,8 +120,14 @@ final class WorkoutManager: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBui
         return saved
     }
 
+    /// Whether this watch can attach effort ratings to its workouts. Health has them from watchOS 11.
+    static var canSaveEffort: Bool {
+        if #available(watchOS 11, *) { true } else { false }
+    }
+
     /// Attaches a 1-10 effort rating to a saved workout, as the Workout app does.
     func saveEffort(_ score: Int, for workout: HKWorkout) async {
+        guard #available(watchOS 11, *) else { return }
         let sample = HKQuantitySample(
             type: HKQuantityType(.workoutEffortScore),
             quantity: HKQuantity(unit: .appleEffortScore(), doubleValue: Double(min(max(score, 1), 10))),

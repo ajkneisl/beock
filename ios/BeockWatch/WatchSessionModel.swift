@@ -1,5 +1,6 @@
 import BeockKit
 import Foundation
+import SwiftUI
 import WatchKit
 
 /// An in-progress session on the watch. Mirrors the phone's SessionView rules: prefill from the
@@ -14,6 +15,9 @@ final class WatchSessionModel {
     @ObservationIgnored var onChange: (() -> Void)?
     private(set) var logged: [WatchSet] = []
     private(set) var focusedIndex = 0
+    /// The day's exercises with this workout's order and set counts.
+    private(set) var slots: [WatchSlot]
+    private var layout = WorkoutLayout()
     var draftWeight: Double = 0
     var draftReps: Int = 8
 
@@ -32,6 +36,7 @@ final class WatchSessionModel {
     init(day: WatchDay, live: WatchLiveSession? = nil) {
         self.id = live?.id ?? UUID()
         self.day = day
+        self.slots = day.slots
         self.startedAt = live?.startedAt ?? .now
         if let live { take(live) }
         focusedIndex = nextIncompleteIndex(after: nil) ?? 0
@@ -76,19 +81,34 @@ final class WatchSessionModel {
                    abandoned: Bool = false) -> WatchLiveSession {
         WatchLiveSession(id: id, dayID: day.id, startedAt: startedAt, sets: logged, restStartedAt: restStartedAt,
                          restEndsAt: restEndsAt, pausedAt: pausedAt, pausedTotal: pausedTotal, endedAt: endedAt,
-                         discarded: discarded, trackedOnWatch: recording, abandoned: abandoned ? true : nil)
+                         discarded: discarded, trackedOnWatch: recording, abandoned: abandoned ? true : nil,
+                         effortUnsupported: recording && !WorkoutManager.canSaveEffort ? true : nil,
+                         layout: layout.isEmpty ? nil : layout)
     }
 
     /// Takes the state the phone sent, then moves to where the workout is now if the sets changed.
     func apply(_ live: WatchLiveSession) {
         let setsChanged = live.sets != logged
+        let restRanOut = !setsChanged && restJustRanOut(in: live)
+        let countsChanged = (live.layout?.sets ?? [:]) != layout.sets
         take(live)
-        guard setsChanged else { return }
+        if restRanOut { Self.playRestOver() }
+        guard setsChanged else {
+            if countsChanged { leaveFinishedExercise() }
+            return
+        }
         guard let last = logged.last, let index = slots.firstIndex(where: { $0.id == last.slotID }) else {
             focus(index: nextIncompleteIndex(after: nil) ?? 0)
             return
         }
         advance(from: index)
+    }
+
+    /// The phone's countdown ends at the same moment as this one. When its update gets here first,
+    /// taking it cancels the alarm, so the taps have to be played for it.
+    private func restJustRanOut(in live: WatchLiveSession) -> Bool {
+        guard let end = restEndsAt, pausedAt == nil, live.restEndsAt == nil, live.pausedAt == nil else { return false }
+        return (-1...30).contains(Date.now.timeIntervalSince(end))
     }
 
     private func take(_ live: WatchLiveSession) {
@@ -97,13 +117,13 @@ final class WatchSessionModel {
         restEndsAt = live.restEndsAt
         pausedAt = live.pausedAt
         pausedTotal = live.pausedTotal
+        use(live.layout ?? WorkoutLayout())
     }
 
     private func changed() {
         onChange?()
     }
 
-    var slots: [WatchSlot] { day.slots }
     var focusedSlot: WatchSlot? { slots.indices.contains(focusedIndex) ? slots[focusedIndex] : nil }
 
     func sets(for slot: WatchSlot) -> [WatchSet] {
@@ -112,6 +132,12 @@ final class WatchSessionModel {
 
     var nextSetNumber: Int {
         focusedSlot.map { min(sets(for: $0).count + 1, max($0.sets, 1)) } ?? 1
+    }
+
+    /// Weight shown in the exercise list: the draft if focused, else what was logged or advised.
+    func plannedWeight(for slot: WatchSlot) -> Double? {
+        if slot.id == focusedSlot?.id { return draftWeight }
+        return sets(for: slot).last?.weight ?? slot.prefill.first?.weight
     }
 
     var totalSets: Int { slots.reduce(0) { $0 + $1.sets } }
@@ -166,7 +192,8 @@ final class WatchSessionModel {
 
     func extendRest(by seconds: TimeInterval) {
         guard let restEndsAt else { return }
-        self.restEndsAt = max(restEndsAt, .now).addingTimeInterval(seconds)
+        // While paused the countdown is frozen at `pausedAt`, so that is "now" for it.
+        self.restEndsAt = max(restEndsAt, pausedAt ?? .now).addingTimeInterval(seconds)
         changed()
     }
 
@@ -187,6 +214,57 @@ final class WatchSessionModel {
         let othersDone = slots.allSatisfy { $0.id == slot.id || sets(for: $0).count >= $0.sets }
         if othersDone && done >= slot.sets { return "Finish" }
         return slot.restSeconds > 0 ? "Recovery \(slot.restSeconds.watchClock)" : "Next set"
+    }
+
+    // MARK: Order and set counts (this workout only)
+
+    func canAdjustSets(of slot: WatchSlot, by change: Int) -> Bool {
+        WorkoutLayout.allowedSets(done: sets(for: slot).count).contains(slot.sets + change)
+    }
+
+    func adjustSets(of slot: WatchSlot, by change: Int) {
+        guard canAdjustSets(of: slot, by: change),
+              let planned = day.slots.first(where: { $0.id == slot.id })?.sets else { return }
+        var new = layout
+        new.adjustSets(for: slot.id, by: change, planned: planned, done: sets(for: slot).count)
+        use(new)
+        leaveFinishedExercise()
+        changed()
+    }
+
+    func moveExercises(from source: IndexSet, to destination: Int) {
+        var ids = slots.map(\.id)
+        ids.move(fromOffsets: source, toOffset: destination)
+        guard ids != slots.map(\.id) else { return }
+        var new = layout
+        new.order = ids == day.slots.map(\.id) ? [] : ids
+        use(new)
+        changed()
+    }
+
+    /// Rebuilds `slots`, staying on the same exercise.
+    private func use(_ new: WorkoutLayout) {
+        guard new != layout else { return }
+        let focusedID = focusedSlot?.id
+        layout = new
+        slots = new.ordered(day.slots) { $0.id }.map { slot in
+            var slot = slot
+            slot.sets = new.setCount(for: slot.id, planned: slot.sets)
+            return slot
+        }
+        if let index = slots.firstIndex(where: { $0.id == focusedID }) { focusedIndex = index }
+    }
+
+    /// After set counts change: if the exercise on screen has none left, go to one that does. With
+    /// none left anywhere there is nothing to rest for.
+    private func leaveFinishedExercise() {
+        if isComplete {
+            restStartedAt = nil
+            restEndsAt = nil
+        } else if let slot = focusedSlot, sets(for: slot).count >= slot.sets,
+                  let next = nextIncompleteIndex(after: focusedIndex) {
+            focus(index: next)
+        }
     }
 
     // MARK: Editing

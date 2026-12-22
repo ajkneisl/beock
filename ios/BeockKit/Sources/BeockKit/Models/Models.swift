@@ -175,6 +175,9 @@ public final class WorkoutSession {
     public var day: PlanDay?
     public var startedAt: Date
     public var endedAt: Date?
+    /// Encoded `WorkoutLayout`: order and set counts changed during this workout (device-local,
+    /// not synced). Nil when it follows the plan.
+    public var layoutData: Data?
     public var notes: String
     public var updatedAt: Date
     public var needsSync: Bool

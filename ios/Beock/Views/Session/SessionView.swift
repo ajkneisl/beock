@@ -29,7 +29,7 @@ struct SessionView: View {
     @State private var page = 0
 
 
-    private var slots: [PlanSlot] { session.day?.activeSlots ?? [] }
+    private var slots: [PlanSlot] { session.orderedSlots }
     private var focusedSlot: PlanSlot? { slots.first { $0.id == focusedSlotID } }
     private var isResting: Bool { restTimer.isRunning }
     private var readyToFinish: Bool {
@@ -44,13 +44,13 @@ struct SessionView: View {
         return .init(
             exerciseName: slot.displayName,
             equipment: slot.exercise.map { SessionEquipment.name($0.equipment) } ?? "",
-            setNumber: min(session.sets(for: slot).count + 1, slot.sets),
-            setCount: slot.sets,
+            setNumber: min(session.sets(for: slot).count + 1, session.setCount(for: slot)),
+            setCount: session.setCount(for: slot),
             reps: draftReps,
             weight: draftWeight,
             perSide: slot.exercise?.perSide == true,
             setsDone: session.sets.count,
-            setsTotal: max(session.sets.count, slots.filter { !skipped.contains($0.id) }.reduce(0) { $0 + $1.sets }),
+            setsTotal: max(session.sets.count, slots.filter { !skipped.contains($0.id) }.reduce(0) { $0 + session.setCount(for: $1) }),
             elapsedStart: session.startedAt.addingTimeInterval(restTimer.workoutPausedTotal),
             restStart: restTimer.startedAt,
             restEnd: restEnd,
@@ -73,7 +73,7 @@ struct SessionView: View {
             if let summary {
                 SessionSummaryView(
                     summary: summary,
-                    onEffort: finishedHere ? { [id = session.id] score in watch.recordEffort(sessionID: id, score: score) } : nil
+                    onEffort: finishedHere && watch.canRateEffort(session.id) ? { [id = session.id] score in watch.recordEffort(sessionID: id, score: score) } : nil
                 ) { appState.activeSession = nil }
             } else {
                 workout
@@ -104,7 +104,9 @@ struct SessionView: View {
                     focus(slot)
                     page = 0
                 },
-                onToggleSkip: toggleSkip
+                onToggleSkip: toggleSkip,
+                onAdjustSets: adjustSets,
+                onMove: moveExercises
             )
             .presentationDetents([.medium, .large])
         }
@@ -122,6 +124,7 @@ struct SessionView: View {
             if let state { watch.sendLive(state) }
         }
         .onChange(of: watch.remoteSetsRevision) { followWatch() }
+        .onChange(of: session.layout.sets) { leaveFinishedExercise() }
         .onChange(of: session.endedAt) { _, ended in
             // Finished on the watch.
             if ended != nil, summary == nil { showFinished() }
@@ -314,13 +317,13 @@ struct SessionView: View {
     private func nextLabel(after slot: PlanSlot) -> String {
         let doneAfterThis = session.sets(for: slot).count + 1
         if let partner = supersetPartner(of: slot),
-           session.sets(for: partner).count < min(doneAfterThis, partner.sets) {
+           session.sets(for: partner).count < min(doneAfterThis, session.setCount(for: partner)) {
             return "Next: \(partner.displayName)"
         }
         let remainingElsewhere = slots.contains {
-            $0.id != slot.id && !skipped.contains($0.id) && session.sets(for: $0).count < $0.sets
+            $0.id != slot.id && !skipped.contains($0.id) && session.sets(for: $0).count < session.setCount(for: $0)
         }
-        if doneAfterThis >= slot.sets && !remainingElsewhere { return "Next: Finish" }
+        if doneAfterThis >= session.setCount(for: slot) && !remainingElsewhere { return "Next: Finish" }
         return "Next: Recovery \(slot.restSeconds.clockString)"
     }
 
@@ -358,6 +361,31 @@ struct SessionView: View {
         }
     }
 
+    /// Adds or removes a set for this workout only; the plan keeps its count.
+    private func adjustSets(_ slot: PlanSlot, by change: Int) {
+        session.layout.adjustSets(for: slot.id, by: change, planned: slot.sets, done: session.sets(for: slot).count)
+        try? context.save()
+    }
+
+    /// Reorders this workout only.
+    private func moveExercises(from source: IndexSet, to destination: Int) {
+        var ids = slots.map(\.id)
+        ids.move(fromOffsets: source, toOffset: destination)
+        session.layout.order = ids == session.day?.activeSlots.map(\.id) ? [] : ids
+        try? context.save()
+    }
+
+    /// Set counts changed, here or on the watch: if the exercise on screen has none left, go to
+    /// one that does. With none left anywhere there is nothing to rest for.
+    private func leaveFinishedExercise() {
+        guard summary == nil, session.isActive else { return }
+        guard let next = nextIncompleteSlot(after: focusedSlot) else {
+            if isResting { restTimer.stop() }
+            return
+        }
+        if let slot = focusedSlot, session.sets(for: slot).count >= session.setCount(for: slot) { focus(next) }
+    }
+
     private func focus(_ slot: PlanSlot?) {
         focusedSlotID = slot?.id
         loadDraft()
@@ -391,13 +419,13 @@ struct SessionView: View {
 
         // Superset: hand off to the partner before resting.
         if let partner = supersetPartner(of: slot),
-           session.sets(for: partner).count < min(session.sets(for: slot).count, partner.sets) {
+           session.sets(for: partner).count < min(session.sets(for: slot).count, session.setCount(for: partner)) {
             restTimer.stop()
             focus(partner)
             return
         }
 
-        if session.sets(for: slot).count >= slot.sets {
+        if session.sets(for: slot).count >= session.setCount(for: slot) {
             if let next = nextIncompleteSlot(after: slot) {
                 restTimer.start(target: slot.restSeconds, notify: !watch.isTrackedOnWatch(session.id))
                 focus(next)
@@ -427,7 +455,7 @@ struct SessionView: View {
     private func nextIncompleteSlot(after slot: PlanSlot?) -> PlanSlot? {
         let start = slot.flatMap { s in slots.firstIndex { $0.id == s.id } }.map { $0 + 1 } ?? 0
         let ordered = Array(slots[start...]) + Array(slots[..<start])
-        return ordered.first { !skipped.contains($0.id) && session.sets(for: $0).count < $0.sets }
+        return ordered.first { !skipped.contains($0.id) && session.sets(for: $0).count < session.setCount(for: $0) }
     }
 
     /// The watch logged, edited or undid a set: move to where the workout is now, using the same
@@ -440,9 +468,9 @@ struct SessionView: View {
         }
         page = 0
         if let partner = supersetPartner(of: slot),
-           session.sets(for: partner).count < min(session.sets(for: slot).count, partner.sets) {
+           session.sets(for: partner).count < min(session.sets(for: slot).count, session.setCount(for: partner)) {
             focus(partner)
-        } else if session.sets(for: slot).count >= slot.sets {
+        } else if session.sets(for: slot).count >= session.setCount(for: slot) {
             focus(nextIncompleteSlot(after: slot) ?? slot)
         } else if let group = slot.supersetGroup, let first = slots.first(where: { $0.supersetGroup == group }) {
             focus(first)
@@ -523,6 +551,7 @@ private struct SessionExercisePanel: View {
 
     var body: some View {
         let done = session.sets(for: slot)
+        let setCount = session.setCount(for: slot)
         let advice = slot.advice(excluding: session)
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
@@ -559,11 +588,11 @@ private struct SessionExercisePanel: View {
                 .accessibilityLabel("Exercises")
             }
 
-            SessionSetStrip(planned: slot.sets, done: done, targets: advice.prefill.map(\.weight),
+            SessionSetStrip(planned: session.setCount(for: slot), done: done, targets: advice.prefill.map(\.weight),
                             onEdit: onEditSet)
 
             SessionValueTile(
-                label: done.count < slot.sets ? "REPS · SET \(done.count + 1) OF \(slot.sets)" : "REPS · EXTRA SET",
+                label: done.count < setCount ? "REPS · SET \(done.count + 1) OF \(setCount)" : "REPS · EXTRA SET",
                 value: "\(reps)", unit: "reps", detail: "Target \(slot.repRangeLabel)",
                 onTap: { onEdit(.reps) },
                 onUp: { reps += 1 },
@@ -809,7 +838,8 @@ private struct SessionRestPanel: View {
     private func nextDetail(_ slot: PlanSlot) -> String {
         let done = session.sets(for: slot).count
         let unit = slot.exercise?.perSide == true ? "lb/side" : "lb"
-        let set = done < slot.sets ? "Set \(done + 1) of \(slot.sets)" : "Extra set"
+        let count = session.setCount(for: slot)
+        let set = done < count ? "Set \(done + 1) of \(count)" : "Extra set"
         return "\(set) · \(nextWeight.weightString) \(unit) × \(nextReps)"
     }
 
