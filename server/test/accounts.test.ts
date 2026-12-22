@@ -130,19 +130,34 @@ describe("accounts", () => {
             .body;
         await call("POST", "/api/sync/push", { planDays: [day("D1", "Push")], healthDaily: [health(1)] }, reg.token);
         await call("GET", "/api/mcp-token", undefined, reg.token);
+        await call("POST", "/api/auth/login", { email: "bye@example.com", password: "wrong" });
 
         expect((await call("DELETE", "/api/account", undefined, reg.token)).body).toEqual({
             ok: true,
             appleRevoked: false,
         });
         expect((await call("GET", "/api/auth/me", undefined, reg.token)).status).toBe(401);
-        for (const table of ["users", "auth_tokens", "plan_days", "health_daily"]) {
+        for (const table of ["users", "auth_tokens", "login_failures", "plan_days", "health_daily"]) {
             const row = await env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>();
             expect(row?.n, table).toBe(0);
         }
         expect(
             (await call("POST", "/api/auth/login", { email: "bye@example.com", password: "password1" })).status,
         ).toBe(401);
+    });
+
+    it("tells bad input from server errors", async () => {
+        const { env, call } = setup();
+        const { token } = (await call("POST", "/api/auth/register", { email: "a@example.com", password: "password1" }))
+            .body;
+        for (const body of [{ planDays: [null] }, { planDays: {} }, { deletions: 1 }, { planDays: [{ id: "x" }] }])
+            expect((await call("POST", "/api/sync/push", body, token)).status).toBe(400);
+        expect((await call("POST", "/mcp/%E0%A4%A", {})).status).toBe(401);
+
+        await env.DB.prepare("DROP TABLE set_logs").run();
+        const failed = await call("GET", "/api/sync/pull?since=0", undefined, token);
+        expect(failed.status).toBe(500);
+        expect(failed.body.error).not.toMatch(/set_logs/);
     });
 
     it("falls back to API_TOKEN as the oldest user", async () => {

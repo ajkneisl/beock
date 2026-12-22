@@ -12,6 +12,22 @@ final class HealthService {
     private(set) var isRefreshing = false
     var lastError: String?
 
+    /// Whether Health access has been given. Health never says which data can be read, so this is
+    /// the permission to save workouts.
+    enum Connection { case notConnected, connected, denied }
+    private(set) var connection = Connection.notConnected
+
+    init() { updateConnection() }
+
+    func updateConnection() {
+        guard isAvailable else { return }
+        connection = switch store.authorizationStatus(for: HKObjectType.workoutType()) {
+        case .sharingAuthorized: .connected
+        case .sharingDenied: .denied
+        default: .notConnected
+        }
+    }
+
     var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
 
     private var readTypes: Set<HKObjectType> {
@@ -31,6 +47,7 @@ final class HealthService {
         } catch {
             lastError = error.localizedDescription
         }
+        updateConnection()
     }
 
     /// Once Health is connected, asks for types added since (such as the effort score). Health
@@ -56,6 +73,7 @@ final class HealthService {
 
     /// Query the last `days` days of every metric and upsert `DailyHealth` rows that changed.
     func refresh(days: Int = 90, context: ModelContext) async {
+        updateConnection()
         guard isAvailable, !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }

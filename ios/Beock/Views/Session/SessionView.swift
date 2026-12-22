@@ -28,7 +28,6 @@ struct SessionView: View {
     @State private var finishedHere = false
     @State private var page = 0
 
-
     private var slots: [PlanSlot] { session.orderedSlots }
     private var focusedSlot: PlanSlot? { slots.first { $0.id == focusedSlotID } }
     private var isResting: Bool { restTimer.isRunning }
@@ -324,7 +323,7 @@ struct SessionView: View {
             $0.id != slot.id && !skipped.contains($0.id) && session.sets(for: $0).count < session.setCount(for: $0)
         }
         if doneAfterThis >= session.setCount(for: slot) && !remainingElsewhere { return "Next: Finish" }
-        return "Next: Recovery \(slot.restSeconds.clockString)"
+        return slot.restSeconds > 0 ? "Next: Recovery \(slot.restSeconds.clockString)" : "Next: No rest"
     }
 
     /// Weight shown for a slot in the list: the draft if focused, else what was logged or advised.
@@ -417,32 +416,35 @@ struct SessionView: View {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         page = 0
 
-        // Superset: hand off to the partner before resting.
-        if let partner = supersetPartner(of: slot),
-           session.sets(for: partner).count < min(session.sets(for: slot).count, session.setCount(for: partner)) {
+        let allLogged = session.sets(for: slot).count >= session.setCount(for: slot) && nextIncompleteSlot(after: slot) == nil
+        // No rest before a superset partner, when everything is logged, or when the plan has none.
+        if partnerBehind(slot) != nil || allLogged || slot.restSeconds <= 0 {
             restTimer.stop()
-            focus(partner)
-            return
-        }
-
-        if session.sets(for: slot).count >= session.setCount(for: slot) {
-            if let next = nextIncompleteSlot(after: slot) {
-                restTimer.start(target: slot.restSeconds, notify: !watch.isTrackedOnWatch(session.id))
-                focus(next)
-            } else {
-                // Everything is logged: skip the rest and go straight to Finish.
-                restTimer.stop()
-                loadDraft()
-            }
         } else {
             restTimer.start(target: slot.restSeconds, notify: !watch.isTrackedOnWatch(session.id))
-            if let group = slot.supersetGroup,
-               let first = slots.first(where: { $0.supersetGroup == group }), first.id != slot.id {
-                focus(first)
-            } else {
-                loadDraft()
-            }
         }
+        focusAfterSet(of: slot)
+    }
+
+    /// Where the workout goes after a set of `slot`, logged here or on the watch: the superset partner
+    /// if it's behind, the next exercise once this one is done, otherwise the next set.
+    private func focusAfterSet(of slot: PlanSlot) {
+        if let partner = partnerBehind(slot) {
+            focus(partner)
+        } else if session.sets(for: slot).count >= session.setCount(for: slot) {
+            focus(nextIncompleteSlot(after: slot) ?? slot)
+        } else if let group = slot.supersetGroup, let first = slots.first(where: { $0.supersetGroup == group }) {
+            focus(first)
+        } else {
+            focus(slot)
+        }
+    }
+
+    /// The superset partner, when it has fewer sets done than `slot` and some left.
+    private func partnerBehind(_ slot: PlanSlot) -> PlanSlot? {
+        guard let partner = supersetPartner(of: slot) else { return nil }
+        let due = min(session.sets(for: slot).count, session.setCount(for: partner))
+        return session.sets(for: partner).count < due ? partner : nil
     }
 
     private func supersetPartner(of slot: PlanSlot) -> PlanSlot? {
@@ -467,16 +469,7 @@ struct SessionView: View {
             return
         }
         page = 0
-        if let partner = supersetPartner(of: slot),
-           session.sets(for: partner).count < min(session.sets(for: slot).count, session.setCount(for: partner)) {
-            focus(partner)
-        } else if session.sets(for: slot).count >= session.setCount(for: slot) {
-            focus(nextIncompleteSlot(after: slot) ?? slot)
-        } else if let group = slot.supersetGroup, let first = slots.first(where: { $0.supersetGroup == group }) {
-            focus(first)
-        } else {
-            focus(slot)
-        }
+        focusAfterSet(of: slot)
     }
 
     /// The watch saved the workout (and recorded it to Health): show the summary here as well.
@@ -989,7 +982,7 @@ struct EditSetSheet: View {
             Form {
                 Section {
                     Stepper(value: $weight, in: (set.slot?.exercise?.baseWeight ?? 0)...2000,
-                            step: set.slot?.exercise?.increment ?? 5) {
+                            step: max(set.slot?.exercise?.increment ?? 5, 0.5)) {
                         LabeledContent("Weight", value: "\(weight.weightString) lb")
                     }
                     Stepper(value: $reps, in: 0...100) {
@@ -998,7 +991,7 @@ struct EditSetSheet: View {
                 }
                 Section {
                     Button("Delete Set", role: .destructive) {
-                        context.deleteSynced(set)
+                        context.deleteAndRenumber(set)
                         try? context.save()
                         dismiss()
                     }

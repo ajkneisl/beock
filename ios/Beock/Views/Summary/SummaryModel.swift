@@ -47,14 +47,9 @@ struct TrainingSummary {
     var nextWeekday: Int?
     var setsThisWeek = 0
     var plannedSets = 0
-    var volumeThisWeek: Double = 0
-    var volumeLastWeek: Double = 0
-    var minutesThisWeek = 0
-    var sessionsThisWeek = 0
 
     // Strength
     var lifts: [Lift] = []
-    var readyCount = 0
 
     var plannedSessions: Int { week?.entries.count ?? 0 }
     var doneSessions: Int { week?.doneCount ?? 0 }
@@ -71,20 +66,11 @@ extension TrainingSummary {
 
         // MARK: Week
         let weekStart = calendar.weekStart(for: now)
-        let lastWeekStart = calendar.date(byAdding: .weekOfYear, value: -1, to: weekStart) ?? weekStart
         let today = calendar.startOfDay(for: now)
         out.week = Analytics.adherence(snapshot, weeks: 1, now: now, calendar: calendar).last
 
         let thisWeek = snapshot.sessions.filter { $0.startedAt >= weekStart }
-        let lastWeek = snapshot.sessions.filter { $0.startedAt >= lastWeekStart && $0.startedAt < weekStart }
-        out.sessionsThisWeek = thisWeek.count
         out.setsThisWeek = thisWeek.reduce(0) { $0 + $1.sets.count }
-        out.volumeThisWeek = volume(thisWeek)
-        out.volumeLastWeek = volume(lastWeek)
-        out.minutesThisWeek = thisWeek.reduce(0) { total, session in
-            guard let end = session.endedAt else { return total }
-            return total + max(0, Int(end.timeIntervalSince(session.startedAt) / 60))
-        }
         out.plannedSets = snapshot.slots.filter { !$0.archived && $0.dayID != nil }.reduce(0) { $0 + $1.sets }
 
         let finishedToday = snapshot.sessions.filter { $0.startedAt >= today && $0.endedAt != nil }
@@ -127,7 +113,6 @@ extension TrainingSummary {
         }
 
         // MARK: Strength
-        out.readyCount = Analytics.progressionReady(snapshot).count
         let fourWeeksAgo = calendar.date(byAdding: .day, value: -28, to: now) ?? now
         let eightWeeksAgo = calendar.date(byAdding: .day, value: -56, to: now) ?? now
         var best: [String: (slot: SlotInfo, series: [SlotPoint], recent: Int)] = [:]
@@ -142,7 +127,7 @@ extension TrainingSummary {
         out.lifts = best.values
             .filter { $0.recent > 0 }
             .sorted { ($0.recent, $0.series.last?.topWeight ?? 0) > ($1.recent, $1.series.last?.topWeight ?? 0) }
-            .prefix(4)
+            .prefix(3)
             .compactMap { entry in
                 guard let latest = entry.series.last else { return nil }
                 let base = entry.series.last { $0.date <= fourWeeksAgo } ?? entry.series.first
@@ -154,12 +139,6 @@ extension TrainingSummary {
                 )
             }
         return out
-    }
-
-    private static func volume(_ sessions: [SessionInfo]) -> Double {
-        sessions.reduce(0) { total, session in
-            total + session.sets.reduce(0) { $0 + $1.weight * Double($1.reps ?? 0) }
-        }
     }
 }
 
@@ -175,7 +154,7 @@ extension TrainingSummary {
             return ("\(active.day?.name ?? "Workout") in Progress",
                     "\(active.sets.count) sets · \(minutes) min", .resume)
         }
-        guard hasPlan else { return ("Welcome to Beock", "Import your plan in Train to get started.", nil) }
+        guard hasPlan else { return ("Welcome to Beock", "Add your first day in Train to get started.", nil) }
         if let done = doneToday {
             return ("\(done) Done", "\(doneTodaySets) sets in \(doneTodayMinutes) min", nil)
         }
@@ -188,43 +167,5 @@ extension TrainingSummary {
             return ("Rest Day", "Next: \(name) on \(day)", .start)
         }
         return ("Up Next: \(nextDayName ?? "Workout")", plan, .start)
-    }
-}
-
-// MARK: - Health stats
-
-struct MetricStats {
-    var latest: (date: Date, value: Double)
-    /// Average of the 30 days before the latest value.
-    var average: Double?
-    var weekAverage: Double?
-    var points: [(Date, Double)]
-    /// Change from about 30 days ago to the latest value.
-    var monthChange: Double?
-
-    init?(_ values: [String: Double]?) {
-        guard let values else { return nil }
-        let sorted = values.compactMap { key, value in DayKey.date(key).map { ($0, value) } }.sorted { $0.0 < $1.0 }
-        guard let last = sorted.last else { return nil }
-        latest = (last.0, last.1)
-        let calendar = Calendar.beock
-        let monthAgo = calendar.date(byAdding: .day, value: -30, to: last.0) ?? last.0
-        let weekAgo = calendar.date(byAdding: .day, value: -7, to: last.0) ?? last.0
-        let prior = sorted.dropLast().filter { $0.0 >= monthAgo }.map(\.1)
-        average = prior.isEmpty ? nil : prior.reduce(0, +) / Double(prior.count)
-        let week = sorted.filter { $0.0 > weekAgo }.map(\.1)
-        weekAverage = week.isEmpty ? nil : week.reduce(0, +) / Double(week.count)
-        points = sorted.filter { $0.0 >= monthAgo }
-        if let first = points.first, points.count > 1 { monthChange = last.1 - first.1 }
-    }
-
-    var isToday: Bool { Calendar.beock.isDateInToday(latest.date) }
-
-    /// "Today", "Yesterday" or "Dec 12".
-    var dayLabel: String {
-        let calendar = Calendar.beock
-        if calendar.isDateInToday(latest.date) { return "Today" }
-        if calendar.isDateInYesterday(latest.date) { return "Yesterday" }
-        return latest.date.formatted(.dateTime.month(.abbreviated).day())
     }
 }

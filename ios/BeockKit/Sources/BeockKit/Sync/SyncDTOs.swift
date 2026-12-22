@@ -108,9 +108,15 @@ public struct ChangeSet: Codable, Sendable, Equatable {
             && setLogs.isEmpty && healthDaily.isEmpty && deletions.isEmpty
     }
 
-    public var count: Int {
-        exercises.count + planDays.count + planSlots.count + sessions.count + setLogs.count
-            + healthDaily.count + deletions.count
+    /// Adds a later page of changes.
+    mutating func append(_ later: ChangeSet) {
+        exercises += later.exercises
+        planDays += later.planDays
+        planSlots += later.planSlots
+        sessions += later.sessions
+        setLogs += later.setLogs
+        healthDaily += later.healthDaily
+        deletions += later.deletions
     }
 }
 

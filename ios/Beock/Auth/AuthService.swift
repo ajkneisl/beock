@@ -40,7 +40,7 @@ final class AuthService {
     var errorMessage: String?
 
     /// MCP connector URL for Claude. The server only returns it once, so it's kept in the Keychain.
-    private(set) var mcpURL: String? = Keychain.get("mcpURL")
+    private(set) var mcpURL: String? = Keychain.get("mcpURL").map { AppSettings.movedToCurrentServer($0) }
     /// The server has a link this device never saw; only rotating gets a usable one.
     private(set) var mcpLinkExistsElsewhere = false
     private(set) var mcpError: String?
@@ -130,11 +130,19 @@ final class AuthService {
 
     // MARK: Sign out and delete
 
-    /// Push what's left, end the session, and wipe everything local.
-    func signOut() async {
+    /// Push what's left, end the session, and wipe everything local. If something couldn't be pushed,
+    /// nothing happens and it is returned, so the user can be asked; `losingChanges` signs out anyway.
+    @discardableResult
+    func signOut(losingChanges: Bool = false) async -> UnsyncedChanges? {
+        // A sync already running would make this one a no-op.
+        while sync.isSyncing { try? await Task.sleep(for: .milliseconds(100)) }
         await sync.syncNow(context: container.mainContext, settings: settings)
+        if !losingChanges, let unsynced = try? UnsyncedChanges(in: container.mainContext), !unsynced.isEmpty {
+            return unsynced
+        }
         let _: Empty? = try? await send("api/auth/logout", method: "POST")
         clearLocalAccount()
+        return nil
     }
 
     /// Deletes the account and its server data, then wipes everything local. Apple accounts are

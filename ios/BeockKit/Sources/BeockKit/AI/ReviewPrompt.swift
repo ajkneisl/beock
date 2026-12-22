@@ -1,6 +1,6 @@
 import Foundation
 
-/// Structured weekly review produced by either AI provider. Kept short on purpose, in the style of
+/// Structured weekly review, made from either AI provider's `ReviewDraft`. Kept short on purpose, in the style of
 /// Apple Health highlights: a few-word headline, one sentence, then compact rows.
 public struct WeeklyReviewContent: Codable, Sendable, Hashable {
     /// One concrete change for next week, e.g. exercise "Chest press", action "205 → 210 lb",
@@ -11,9 +11,12 @@ public struct WeeklyReviewContent: Codable, Sendable, Hashable {
         /// The change itself: "205 → 210 lb", "Add 1 set", "Train Thursday".
         public var action: String
         public var reason: String
+        /// What the button under the suggestion does.
+        public var planChange: PlanChange?
         public var id: String { "\(exercise)|\(action)" }
 
-        public init(exercise: String, action: String, reason: String) {
+        public init(exercise: String, action: String, reason: String, planChange: PlanChange? = nil) {
+            self.planChange = planChange
             self.exercise = exercise
             self.action = action
             self.reason = reason
@@ -76,7 +79,7 @@ public struct WeeklyReviewContent: Codable, Sendable, Hashable {
         return clean.headline.isEmpty && clean.summary.isEmpty ? nil : clean
     }
 
-    /// Enforces the length limits and removes em and en dashes. Apply to every model response.
+    /// Enforces the length limits and removes em and en dashes. `ReviewDraft.resolved(in:)` applies it.
     public func sanitized() -> WeeklyReviewContent {
         typealias L = Limits
         let cleanWins = wins
@@ -87,7 +90,8 @@ public struct WeeklyReviewContent: Codable, Sendable, Hashable {
                 Change(
                     exercise: ReviewText.clean($0.exercise, maxWords: L.exerciseWords, sentence: false),
                     action: ReviewText.clean($0.action, maxWords: L.actionWords, sentence: false),
-                    reason: ReviewText.clean($0.reason, maxWords: L.reasonWords, sentence: false)
+                    reason: ReviewText.clean($0.reason, maxWords: L.reasonWords, sentence: false),
+                    planChange: $0.planChange
                 )
             }
             .filter { !$0.action.isEmpty }
@@ -98,37 +102,6 @@ public struct WeeklyReviewContent: Codable, Sendable, Hashable {
             changes: Array(cleanChanges.prefix(L.maxChanges))
         )
     }
-
-    /// JSON schema for Claude structured output. The API rejects `maxItems` and `maxLength`
-    /// (only `minItems` 0 or 1 is allowed), so limits live in the descriptions and `sanitized()`.
-    public static var jsonSchema: [String: Any] { [
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["headline", "summary", "wins", "changes"],
-        "properties": [
-            "headline": ["type": "string", "description": "6 words max, Title Case, no period."],
-            "summary": ["type": "string", "description": "One sentence, 20 words max, this week vs last."],
-            "wins": [
-                "type": "array",
-                "description": "0 to 3 items.",
-                "items": ["type": "string", "description": "10 words max, with a number."],
-            ],
-            "changes": [
-                "type": "array",
-                "description": "0 to 3 concrete actions for next week.",
-                "items": [
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["exercise", "action", "reason"],
-                    "properties": [
-                        "exercise": ["type": "string", "description": "Exercise or day name, or empty."],
-                        "action": ["type": "string", "description": "The change, e.g. \"205 → 210 lb\" or \"Add 1 set\"."],
-                        "reason": ["type": "string", "description": "12 words max, with a number."],
-                    ],
-                ],
-            ],
-        ],
-    ] }
 }
 
 /// Text cleanup for model output: no em or en dashes, word limits, tidy punctuation.
@@ -187,10 +160,10 @@ public enum ReviewPrompt {
     Fields:
     - headline: 6 words max, like "Four Sessions, Push Up 5%".
     - summary: one sentence, 20 words max, on how training is going lately (this week vs last when it helps).
-    - wins: always [].
-    - changes: exactly 1, the single most useful change for next week. exercise: exercise or day name, or "". \
-    action: the change, like "205 → 210 lb" or "Add 1 set". reason: 12 words max, like \
-    "Hit all reps 2 weeks running". Use the weights under "Ready to increase weight".
+    - suggestion: the single most useful change for next week. The app makes it with one tap, so copy \
+    names exactly from the plan and pick one kind: weight (new lb, from "Ready to increase weight" when \
+    listed), sets (new count), reps (new range), schedule (move a day to a free weekday), start (train a \
+    day that is being missed). reason: 12 words max, like "Hit all reps 2 weeks running".
     """
 
     /// - Parameter compact: shorter context for the on-device model (smaller context window).
@@ -203,15 +176,15 @@ public enum ReviewPrompt {
         let thisWeek = calendar.weekStart(for: now)
         out.append("Today: \(now.formatted(fmt)). Weeks start Monday.")
 
-        if !compact {
-            out.append("\n# Plan (sets×reps)")
-            for day in snapshot.days {
-                let slots = snapshot.slots
-                    .filter { $0.dayID == day.id && !$0.archived }
-                    .sorted { $0.order < $1.order }
-                    .map { "\($0.exerciseName) \($0.sets)×\($0.repMin)-\($0.repMax)" }
-                out.append("\(day.name): \(slots.joined(separator: "; "))")
-            }
+        // The suggestion names an exercise or day from here, so the short version has it too.
+        out.append("\n# Plan (sets×reps)")
+        for day in snapshot.days {
+            let slots = snapshot.slots
+                .filter { $0.dayID == day.id && !$0.archived }
+                .sorted { $0.order < $1.order }
+                .map { "\($0.exerciseName) \($0.sets)×\($0.repMin)-\($0.repMax)" }
+            let weekday = day.weekday.flatMap { (1...7).contains($0) ? ReviewDraft.weekdays[$0 - 1] : nil }
+            out.append("\(day.name)\(weekday.map { " (on \($0))" } ?? ""): \(slots.joined(separator: "; "))")
         }
 
         if let since = snapshot.countingSince {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { makeD1 } from "./d1-shim";
 import { pull, push } from "../src/sync";
-import { loadData, planView, weeklyReport } from "../src/analytics";
+import { loadData, planView, sessionsView, slotHistoryView, weeklyReport } from "../src/analytics";
 
 const U = "user-1";
 
@@ -123,7 +123,7 @@ describe("analytics", () => {
             setLogs: sets,
         });
         const data = await loadData(db, U);
-        const plan = planView(data);
+        const plan = planView(data, "UTC");
         expect(plan[0]?.slots[0]).toMatchObject({
             exercise: "Chest press (machine)",
             currentWeightLb: 205,
@@ -144,5 +144,28 @@ describe("analytics", () => {
         );
         expect(joined.adherence.map((w) => w.weekStart)).toEqual(["2026-12-14"]);
         expect(joined.adherenceRules).toContain("2026-12-14");
+    });
+
+    it("dates evening workouts by the local day", async () => {
+        const db = makeD1();
+        // 7 PM on Monday the 14th in Chicago, already the 15th in UTC.
+        const evening = { ...session, startedAt: Date.parse("2026-12-15T01:00:00Z") };
+        await push(db, U, { planDays: [day], exercises: [exercise], planSlots: [slot], sessions: [evening], setLogs: sets });
+        const data = await loadData(db, U);
+        const tz = "America/Chicago";
+        expect(planView(data, tz)[0]?.slots[0]?.lastSession?.date).toBe("2026-12-14");
+        expect(slotHistoryView(data, tz, "chest")[0]?.sessions[0]?.date).toBe("2026-12-14");
+        expect(sessionsView(data, "2026-12-14", "2026-12-14", tz)).toHaveLength(1);
+        expect(sessionsView(data, "2026-12-15", "2026-12-15", tz)).toHaveLength(0);
+    });
+
+    it("isn't ready to progress once the next weight is set in the plan", async () => {
+        const db = makeD1();
+        const planned = { ...slot, targetWeight: 210, targetWeightSetAt: session.endedAt };
+        await push(db, U, { planDays: [day], exercises: [exercise], planSlots: [planned], sessions: [session], setLogs: sets });
+        expect(planView(await loadData(db, U), "UTC")[0]?.slots[0]).toMatchObject({
+            currentWeightLb: 210,
+            readyToProgress: false,
+        });
     });
 });

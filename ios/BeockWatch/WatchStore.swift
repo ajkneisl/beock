@@ -9,7 +9,6 @@ import WatchConnectivity
 @Observable
 final class WatchStore: NSObject, WCSessionDelegate {
     private(set) var plan: WatchPlan?
-    private(set) var pendingTransfers = 0
     /// The open workout, started here or on the phone. Stays open when its screen is closed.
     private(set) var session: WatchSessionModel?
     /// Whether the workout screen is up. Closing it only hides the workout; coming back to the
@@ -283,12 +282,10 @@ final class WatchStore: NSObject, WCSessionDelegate {
         try? WCSession.default.updateApplicationContext([WatchKeys.live: data])
     }
 
-    func send(_ completed: WatchCompletedSession) {
+    private func send(_ completed: WatchCompletedSession) {
         guard let data = try? JSONEncoder().encode(completed) else { return }
-        // Keep a local copy until the phone has it, in case the app is killed mid-transfer.
-        try? data.write(to: URL.documentsDirectory.appending(path: "session-\(completed.id.uuidString).json"))
+        // Queued by watchOS, which delivers it even if the app is closed or the phone is away.
         WCSession.default.transferUserInfo([WatchKeys.session: data])
-        pendingTransfers = WCSession.default.outstandingUserInfoTransfers.count
     }
 
     // MARK: Receiving
@@ -372,13 +369,6 @@ final class WatchStore: NSObject, WCSessionDelegate {
         open(WatchSessionModel(day: day, live: state))
     }
 
-    private func transferFinished(sessionData data: Data) {
-        if let completed = try? JSONDecoder().decode(WatchCompletedSession.self, from: data) {
-            try? FileManager.default.removeItem(at: URL.documentsDirectory.appending(path: "session-\(completed.id.uuidString).json"))
-        }
-        pendingTransfers = WCSession.default.outstandingUserInfoTransfers.count
-    }
-
     // MARK: Catching up
 
     /// Swaps open workouts with the phone: sends the watch's and asks for the phone's.
@@ -448,11 +438,6 @@ final class WatchStore: NSObject, WCSessionDelegate {
             guard let rating = try? JSONDecoder().decode(WorkoutEffort.self, from: data) else { return }
             self.attachEffort(sessionID: rating.sessionID, score: rating.score)
         }
-    }
-
-    nonisolated func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer, error: Error?) {
-        guard error == nil, let data = userInfoTransfer.userInfo[WatchKeys.session] as? Data else { return }
-        Task { @MainActor in self.transferFinished(sessionData: data) }
     }
 }
 

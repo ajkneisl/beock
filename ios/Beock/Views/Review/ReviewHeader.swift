@@ -2,8 +2,8 @@ import BeockKit
 import SwiftData
 import SwiftUI
 
-/// The review on Summary, cut to one suggestion for next week: the exercise, the change, and why.
-/// Tap for the full review. Before any review exists, a Generate button.
+/// The review on Summary, cut to one suggestion for next week: the exercise, the change, why,
+/// and a button that makes it. Tap for the full review. Before any review exists, a Generate button.
 struct ReviewSuggestion: View {
     @Environment(\.modelContext) private var context
     @Environment(ReviewService.self) private var reviews
@@ -51,6 +51,7 @@ struct ReviewSuggestion: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    ReviewActionButton(change: change)
                 } else {
                     Text(review.summary)
                         .font(.subheadline)
@@ -128,6 +129,8 @@ struct ReviewDetailView: View {
                                             .font(.footnote)
                                             .foregroundStyle(.secondary)
                                     }
+                                    ReviewActionButton(change: change)
+                                        .padding(.top, 8)
                                 }
                                 if change.id != review.changes.last?.id {
                                     Divider().overlay(Color.white.opacity(0.08))
@@ -164,61 +167,95 @@ struct ReviewDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    /// Exactly what the review was written from, and by whom.
+    /// How much training the review covers, and who wrote it when.
     private var sourcesCard: some View {
         let isApple = reviews.provider == AIProvider.apple.rawValue
         let snapshot = try? TrainingSnapshot(context: context, countingSince: AuthService.countingSince)
         let sources = snapshot.map { ReviewSources(snapshot: $0, health: health.series, compact: isApple) }
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 4) {
             Text("Based On")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
-            ForEach(sources?.lines ?? [], id: \.self) { line in
-                Text(line)
-                    .font(.footnote)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            ForEach(sources?.lines ?? [], id: \.self) { Text($0).font(.subheadline) }
             if let writer {
                 Text(writer)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .themeCard()
     }
 
-    /// Who wrote it and where the data went.
+    /// "Claude, 2 hours ago"
     private var writer: String? {
         guard let generatedAt = reviews.generatedAt else { return nil }
         let when = generatedAt.formatted(.relative(presentation: .named))
         switch reviews.provider {
-        case "claude": return "Written by Claude \(when), from this data sent with your API key."
-        case "apple": return "Written by Apple Intelligence on this iPhone \(when). Nothing left the device."
-        default: return "Written \(when)."
+        case "claude": return "Claude, \(when)"
+        case "apple": return "Apple Intelligence, \(when)"
+        default: return when
         }
     }
 }
 
 // MARK: - Pieces
 
-/// "✦ Review >" in the tinted Health category style.
-private struct ReviewLabel: View {
-    var chevron: Bool
+/// Makes the suggested change: "Set to 210 lb", "Move to Thursday", "Start Legs". Shows a checkmark
+/// once the plan has it, and nothing when the exercise or day has left the plan.
+private struct ReviewActionButton: View {
+    @Environment(\.modelContext) private var context
+    @Environment(AppState.self) private var appState
+    @Environment(CalendarService.self) private var calendar
+    @Environment(PhoneWatchBridge.self) private var watch
+    @Environment(ReviewService.self) private var reviews
+    @Query(filter: #Predicate<WorkoutSession> { $0.endedAt == nil }) private var activeSessions: [WorkoutSession]
+
+    var change: WeeklyReviewContent.Change
 
     var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "sparkles")
-            Text("Review")
-            if chevron {
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.bold))
+        if let planChange = change.planChange, planChange.isAvailable(in: context) {
+            if planChange.isApplied(in: context, since: reviews.generatedAt ?? .distantPast) {
+                Label("Done", systemImage: "checkmark.circle.fill")
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                Button { perform(planChange) } label: {
+                    Text(title(planChange))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Theme.volt, in: .capsule)
+                }
+                .buttonStyle(.plain)
             }
         }
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(.indigo)
+    }
+
+    private func title(_ planChange: PlanChange) -> String {
+        switch planChange {
+        case let .weight(_, _, to): "Set to \(to.weightString) lb"
+        case let .sets(_, to): "Set to \(to) set\(to == 1 ? "" : "s")"
+        case let .reps(_, min, max): "Set to \(min == max ? "\(min)" : "\(min)-\(max)") reps"
+        case let .schedule(_, weekday): "Move to \(Calendar.current.weekdaySymbols[weekday - 1])"
+        case .start: activeSessions.isEmpty ? "Start \(change.exercise)" : "Resume Workout"
+        }
+    }
+
+    private func perform(_ planChange: PlanChange) {
+        if case let .start(dayID) = planChange {
+            if let day = context.planDay(dayID) { appState.start(day: day, context: context) }
+            return
+        }
+        guard planChange.apply(in: context) else { return }
+        // Move the day's calendar event too, if it has one.
+        if case let .schedule(dayID, _) = planChange, let day = context.planDay(dayID), day.calendarEventID != nil {
+            calendar.apply(days: [day])
+        }
+        try? context.save()
+        watch.sendPlan(context: context)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 }
 

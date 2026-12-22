@@ -77,7 +77,9 @@ final class WorkoutManager: NSObject, HKWorkoutSessionDelegate, HKLiveWorkoutBui
     /// Throws away a recording still running after a crash when no workout is open.
     func discardLeftover() async {
         guard !isRunning, !isStarting, HKHealthStore.isHealthDataAvailable(),
-              let leftover = try? await store.recoverActiveWorkoutSession() else { return }
+              let leftover = try? await store.recoverActiveWorkoutSession(),
+              // A workout may have started while waiting: then this could be its own recording.
+              !isRunning, !isStarting else { return }
         leftover.stopActivity(with: .now)
         leftover.end()
         leftover.associatedWorkoutBuilder().discardWorkout()

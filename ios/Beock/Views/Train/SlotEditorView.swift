@@ -125,7 +125,7 @@ struct SlotEditorView: View {
             }
             .onChange(of: newExerciseName) { _, name in
                 guard creatingExercise else { return }
-                let guess = GymNoteImporter.classify(name)
+                let guess = ExerciseClassifier.classify(name)
                 equipment = guess.equipment
                 increment = guess.equipment.defaultIncrement
                 muscle = guess.muscle

@@ -153,8 +153,12 @@ export function currentWeight(slot: Slot, history: SlotSession[]): number | null
     return last ? Math.max(...last.map((s) => s.weight)) : slot.target_weight;
 }
 
+/** The last session topped the rep range, and the plan doesn't already have a new weight set since. */
 export function readyToProgress(slot: Slot, history: SlotSession[]): boolean {
     const last = history.at(-1)?.sets ?? [];
+    if (last.length && slot.target_weight != null && (slot.target_weight_set_at ?? 0) > last.at(-1)!.completed_at) {
+        if (slot.target_weight !== Math.max(...last.map((s) => s.weight))) return false;
+    }
     return last.length >= slot.sets && last.every((s) => s.reps != null && s.reps >= slot.rep_max);
 }
 
@@ -164,7 +168,7 @@ function bestE1rm(slot: Slot, sets: SetLog[]): number {
 
 // MARK: Views
 
-export function planView(data: Data) {
+export function planView(data: Data, timeZone: string) {
     return data.days.map((day) => ({
         dayId: day.id,
         day: day.name,
@@ -197,7 +201,7 @@ export function planView(data: Data) {
                     currentWeightLb: currentWeight(slot, history),
                     lastSession: last
                         ? {
-                            date: new Date(last.session.started_at).toISOString().slice(0, 10),
+                            date: localDay(last.session.started_at, timeZone),
                             sets: last.sets.map((s) => `${s.weight}x${s.reps ?? "?"}`),
                         }
                         : null,
@@ -207,11 +211,13 @@ export function planView(data: Data) {
     }));
 }
 
-export function sessionsView(data: Data, fromMs: number, toMs: number, timeZone: string) {
+/** Sessions from one local day through another ("YYYY-MM-DD", both included). */
+export function sessionsView(data: Data, from: string, to: string, timeZone: string) {
     const slots = new Map(data.slots.map((s) => [s.id, s]));
     return data.sessions
-        .filter((s) => s.started_at >= fromMs && s.started_at < toMs)
-        .map((session) => {
+        .map((session) => ({session, date: localDay(session.started_at, timeZone)}))
+        .filter(({date}) => date >= from && date <= to)
+        .map(({session, date}) => {
             const sets = data.sets.filter((s) => s.session_id === session.id);
             const grouped = new Map<string, SetLog[]>();
             for (const s of sets) {
@@ -220,7 +226,7 @@ export function sessionsView(data: Data, fromMs: number, toMs: number, timeZone:
             }
             return {
                 sessionId: session.id,
-                date: localDay(session.started_at, timeZone),
+                date,
                 day: data.days.find((d) => d.id === session.day_id)?.name ?? "Unplanned",
                 durationMinutes: session.ended_at ? Math.round((session.ended_at - session.started_at) / 60000) : null,
                 notes: session.notes || undefined,
@@ -238,7 +244,7 @@ export function sessionsView(data: Data, fromMs: number, toMs: number, timeZone:
         });
 }
 
-export function slotHistoryView(data: Data, query: string, dayQuery?: string) {
+export function slotHistoryView(data: Data, timeZone: string, query: string, dayQuery?: string) {
     const q = query.toLowerCase();
     const matches = data.slots.filter((slot) => {
         const name = slotName(data, slot).toLowerCase();
@@ -256,7 +262,7 @@ export function slotHistoryView(data: Data, query: string, dayQuery?: string) {
             currentWeightLb: currentWeight(slot, history),
             readyToProgress: readyToProgress(slot, history),
             sessions: history.map(({session, sets}) => ({
-                date: new Date(session.started_at).toISOString().slice(0, 10),
+                date: localDay(session.started_at, timeZone),
                 sets: sets.map((s) => ({weightLb: s.weight, reps: s.reps})),
                 estimated1RM: Math.round(bestE1rm(slot, sets)),
             })),

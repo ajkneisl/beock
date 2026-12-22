@@ -36,7 +36,7 @@ class Stmt {
 
 export const MIGRATIONS = ["0001_init.sql", "0002_accounts.sql", "0003_login_limits.sql", "0004_base_weight.sql"];
 
-/** A fresh in-memory database. `beforeLast` runs between the first and remaining migrations. */
+/** A fresh in-memory database. `beforeLast` runs before the last migration, on rows from before it. */
 export function makeD1(beforeLast?: (db: DatabaseSync) => void): D1Database {
     const db = new DatabaseSync(":memory:");
     MIGRATIONS.forEach((file, i) => {

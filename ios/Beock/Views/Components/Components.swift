@@ -66,40 +66,6 @@ struct CardLabel: View {
     }
 }
 
-/// Grid cell: gray label, white value with a small unit, optional gray detail ("Avg: 8,468").
-struct StatCell: View {
-    var title: String
-    var value: String
-    var unit: String = ""
-    var detail: String?
-    var valueTint: Color = .primary
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value)
-                    .font(.system(.title3, design: .rounded).weight(.semibold))
-                    .monospacedDigit()
-                if !unit.isEmpty {
-                    Text(unit.uppercased())
-                        .font(.system(.caption, design: .rounded).weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .foregroundStyle(valueTint)
-            if let detail {
-                Text(detail)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 /// Activity-style progress ring. Progress above 1 keeps the ring full.
 struct ProgressRing: View {
     var progress: Double
@@ -217,14 +183,5 @@ extension Double {
     /// 205 -> "205", 12.5 -> "12.5"
     var weightString: String {
         formatted(.number.precision(.fractionLength(0...1)))
-    }
-}
-
-/// Parses "yyyy-MM-dd" health keys.
-enum DayKey {
-    static func date(_ key: String) -> Date? {
-        let parts = key.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
-        return Calendar.beock.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 }

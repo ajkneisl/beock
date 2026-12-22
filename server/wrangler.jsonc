@@ -4,6 +4,10 @@
     "main": "src/index.ts",
     "compatibility_date": "2026-12-01",
     "compatibility_flags": ["nodejs_compat"],
+    "routes": [{ "pattern": "beock.umn.app", "custom_domain": true }],
+    // Keeps the old beock.sho-253.workers.dev address working for existing connectors and app builds.
+    "workers_dev": true,
+    "preview_urls": true,
     "d1_databases": [
         {
             "binding": "DB",

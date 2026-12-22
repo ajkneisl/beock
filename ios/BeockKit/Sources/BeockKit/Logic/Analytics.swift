@@ -189,7 +189,7 @@ public enum Analytics {
 
     public static func progressionReady(_ snapshot: TrainingSnapshot) -> [SlotInfo] {
         snapshot.slots.filter { slot in
-            guard !slot.archived, let last = snapshot.history(for: slot.id).last else { return false }
+            guard !slot.archived, !slot.hasPlannedWeight, let last = snapshot.history(for: slot.id).last else { return false }
             return Progression.allSetsHitTop(slot.target, lastSession: last.sets.map { LoggedSet(weight: $0.weight, reps: $0.reps) })
         }
     }

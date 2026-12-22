@@ -352,28 +352,6 @@ extension WatchCompletedSession {
         WatchLiveSession(id: id, dayID: dayID, startedAt: startedAt, sets: sets, endedAt: endedAt,
                          updatedAt: endedAt)
     }
-
-    /// Store a session recorded on the watch. Idempotent on the session id.
-    @discardableResult
-    public func insert(into context: ModelContext) throws -> WorkoutSession? {
-        let sessionID = id
-        let existing = try context.fetch(FetchDescriptor<WorkoutSession>(predicate: #Predicate { $0.id == sessionID }))
-        guard existing.isEmpty else { return nil }
-        let dayID = self.dayID
-        let day = try context.fetch(FetchDescriptor<PlanDay>(predicate: #Predicate { $0.id == dayID })).first
-        let slots = Dictionary(uniqueKeysWithValues: (day?.slots ?? []).map { ($0.id, $0) })
-
-        let session = WorkoutSession(id: id, day: day, startedAt: startedAt)
-        session.endedAt = endedAt
-        context.insert(session)
-        for set in sets {
-            let log = SetLog(session: session, slot: slots[set.slotID], setNumber: set.setNumber, weight: set.weight,
-                             reps: set.reps, restSeconds: set.restSeconds, completedAt: set.completedAt)
-            context.insert(log)
-        }
-        try context.save()
-        return session
-    }
 }
 
 extension WatchLiveSession {

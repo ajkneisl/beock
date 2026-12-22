@@ -21,11 +21,6 @@ public enum SyncError: LocalizedError {
     }
 }
 
-public struct SyncResult: Sendable {
-    public var pushed: Int
-    public var pulled: Int
-}
-
 /// Local-first sync: push dirty rows and tombstones, then pull everything newer than the cursor.
 /// Conflicts resolve last-writer-wins on `updatedAt`.
 @MainActor
@@ -53,29 +48,34 @@ public final class SyncEngine {
         defaults.removeObject(forKey: cursorKey)
     }
 
-    @discardableResult
-    public func sync() async throws -> SyncResult {
-        let pushed = try await push()
-        var pulled = 0
+    public func sync() async throws {
+        try await push()
+        // Pages come in the order rows last changed, so a set can arrive before its workout, or a slot
+        // before its exercise. Every page is fetched before any is applied, so those links are found.
+        var changes = ChangeSet()
+        var next = cursor
         var more = true
         while more {
-            let response: PullResponse = try await request("api/sync/pull?since=\(cursor)", method: "GET")
-            pulled += response.changes.count
-            try apply(response.changes)
-            cursor = response.cursor
+            let response: PullResponse = try await request("api/sync/pull?since=\(next)", method: "GET")
+            changes.append(response.changes)
+            next = response.cursor
             more = response.hasMore
         }
-        return SyncResult(pushed: pushed, pulled: pulled)
+        try apply(changes)
+        cursor = next
     }
 
     // MARK: Push
 
-    func push() async throws -> Int {
+    func push() async throws {
         let exercises = try context.fetch(FetchDescriptor<Exercise>(predicate: #Predicate { $0.needsSync }))
         let days = try context.fetch(FetchDescriptor<PlanDay>(predicate: #Predicate { $0.needsSync }))
         let slots = try context.fetch(FetchDescriptor<PlanSlot>(predicate: #Predicate { $0.needsSync }))
+        // An open workout is only sent once it's finished.
         let sessions = try context.fetch(FetchDescriptor<WorkoutSession>(predicate: #Predicate { $0.needsSync }))
+            .filter { !$0.isActive }
         let sets = try context.fetch(FetchDescriptor<SetLog>(predicate: #Predicate { $0.needsSync }))
+            .filter { $0.session?.isActive == false }
         let health = try context.fetch(FetchDescriptor<DailyHealth>(predicate: #Predicate { $0.needsSync }))
         let deletions = try context.fetch(FetchDescriptor<PendingDeletion>())
 
@@ -83,11 +83,11 @@ public final class SyncEngine {
         changes.exercises = exercises.map(\.dto)
         changes.planDays = days.map(\.dto)
         changes.planSlots = slots.map(\.dto)
-        changes.sessions = sessions.filter { !$0.isActive }.map(\.dto)
-        changes.setLogs = sets.filter { $0.session?.isActive == false }.map(\.dto)
+        changes.sessions = sessions.map(\.dto)
+        changes.setLogs = sets.map(\.dto)
         changes.healthDaily = health.map(\.dto)
         changes.deletions = deletions.map { .init(kind: $0.kind, id: $0.recordID, deletedAt: $0.deletedAt.epochMillis) }
-        guard !changes.isEmpty else { return 0 }
+        guard !changes.isEmpty else { return }
 
         let _: PushResponse = try await request("api/sync/push", method: "POST", body: changes)
 
@@ -98,14 +98,11 @@ public final class SyncEngine {
         clear(exercises, changes.exercises.map(\.updatedAt), updatedAt: \.updatedAt) { $0.needsSync = false }
         clear(days, changes.planDays.map(\.updatedAt), updatedAt: \.updatedAt) { $0.needsSync = false }
         clear(slots, changes.planSlots.map(\.updatedAt), updatedAt: \.updatedAt) { $0.needsSync = false }
-        let sentSessions = Set(changes.sessions.map(\.id))
-        for s in sessions where sentSessions.contains(s.id.uuidString) { s.needsSync = false }
-        let sentSets = Set(changes.setLogs.map(\.id))
-        for s in sets where sentSets.contains(s.id.uuidString) { s.needsSync = false }
+        clear(sessions, changes.sessions.map(\.updatedAt), updatedAt: \.updatedAt) { $0.needsSync = false }
+        clear(sets, changes.setLogs.map(\.updatedAt), updatedAt: \.updatedAt) { $0.needsSync = false }
         clear(health, changes.healthDaily.map(\.updatedAt), updatedAt: \.updatedAt) { $0.needsSync = false }
         deletions.forEach(context.delete)
         try context.save()
-        return changes.count
     }
 
     // MARK: Pull

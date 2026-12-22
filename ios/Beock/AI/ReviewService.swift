@@ -13,7 +13,8 @@ final class ReviewService {
 
     /// Bumped when what a review is written from changes, so older cached ones are dropped.
     /// 2: attendance counts only from the week the account was created.
-    private static let reviewVersion = 2
+    /// 3: the suggestion carries the change its button makes.
+    private static let reviewVersion = 3
     private static let reviewVersionKey = "review.version"
 
     /// Loads the latest review. Old long-form reviews are ignored so the screen offers a new one.
@@ -46,17 +47,17 @@ final class ReviewService {
 
         do {
             let snapshot = try TrainingSnapshot(context: context, countingSince: AuthService.countingSince)
-            let raw: WeeklyReviewContent
+            let draft: ReviewDraft
             switch settings.aiProvider {
             case .claude:
                 let user = ReviewPrompt.userMessage(snapshot: snapshot, health: health)
-                raw = try await ClaudeReviewProvider(apiKey: settings.claudeAPIKey, model: settings.claudeModel)
+                draft = try await ClaudeReviewProvider(apiKey: settings.claudeAPIKey, model: settings.claudeModel)
                     .review(system: ReviewPrompt.system, user: user)
             case .apple:
                 let user = ReviewPrompt.userMessage(snapshot: snapshot, health: health, compact: true)
-                raw = try await AppleReviewProvider().review(system: ReviewPrompt.system, user: user)
+                draft = try await AppleReviewProvider().review(system: ReviewPrompt.system, user: user)
             }
-            let content = raw.sanitized()
+            let content = try draft.resolved(in: context)
 
             // Only the latest review is kept.
             for old in (try? context.fetch(FetchDescriptor<WeeklyReview>())) ?? [] { context.delete(old) }

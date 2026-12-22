@@ -35,7 +35,7 @@ enum LiveActivityController {
         let id = sessionID.uuidString
         lastState[id] = nil
         ended.insert(id)
-        Task { await Self.end(id: id, content: nil, policy: .immediate) }
+        Task { await Self.end(id: id) }
     }
 
     /// Ends activities whose session is no longer open (finished on another device, deleted,
@@ -45,7 +45,7 @@ enum LiveActivityController {
         for id in ids where id != openSessionID?.uuidString {
             lastState[id] = nil
             ended.insert(id)
-            Task { await Self.end(id: id, content: nil, policy: .immediate) }
+            Task { await Self.end(id: id) }
         }
     }
 
@@ -59,10 +59,10 @@ enum LiveActivityController {
     }
 
     @concurrent
-    private nonisolated static func end(id: String, content: ActivityContent<State>?, policy: ActivityUIDismissalPolicy) async {
+    private nonisolated static func end(id: String) async {
         guard let activity = Activity<WorkoutActivityAttributes>.activities.first(where: { $0.attributes.sessionID == id })
         else { return }
-        await activity.end(content, dismissalPolicy: policy)
+        await activity.end(nil, dismissalPolicy: .immediate)
     }
 
     private static func activity(for id: String) -> Activity<WorkoutActivityAttributes>? {

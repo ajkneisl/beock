@@ -21,15 +21,7 @@ import {
     type Principal,
     type User,
 } from "./auth";
-
-export class HttpError extends Error {
-    constructor(
-        readonly status: number,
-        message: string,
-    ) {
-        super(message);
-    }
-}
+import {HttpError, type Body} from "./http";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_PASSWORD = 1024;
@@ -40,18 +32,6 @@ const DUMMY_HASH = "0".repeat(64);
 export const MAX_FAILED_LOGINS = 10;
 export const FAILED_LOGIN_WINDOW_MS = 15 * 60_000;
 const TOO_MANY = "Too many attempts. Try again in a few minutes.";
-
-type Body = Record<string, unknown>;
-
-export async function readBody(request: Request): Promise<Body> {
-    try {
-        const body = await request.json();
-        if (body && typeof body === "object" && !Array.isArray(body)) return body as Body;
-    } catch {
-        // fall through
-    }
-    throw new HttpError(400, "Invalid JSON body");
-}
 
 function optionalName(value: unknown): string | null {
     if (typeof value !== "string") return null;

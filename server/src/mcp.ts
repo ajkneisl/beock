@@ -4,8 +4,10 @@ import {
 } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {z} from "zod";
 import {
+    addDays,
     healthView,
     loadData,
+    localDay,
     planView,
     sessionsView,
     slotHistoryView,
@@ -62,7 +64,7 @@ function buildServer(env: Env, userId: string): McpServer {
                 "The current plan: each day with its exercises, target sets x reps, rest, supersets, notes, current working weight, last session and whether the lift is ready to progress.",
             annotations: {readOnlyHint: true},
         },
-        async () => json(planView(await loadData(env.DB, userId))),
+        async () => json(planView(await loadData(env.DB, userId), tz)),
     );
 
     server.registerTool(
@@ -90,16 +92,14 @@ function buildServer(env: Env, userId: string): McpServer {
             title: "Get workout sessions",
             description: "Logged sessions with every set (weight, reps, rest) in a date range.",
             inputSchema: {
-                from: z.string().optional().describe("Start date YYYY-MM-DD (inclusive). Defaults to 28 days ago."),
-                to: z.string().optional().describe("End date YYYY-MM-DD (inclusive). Defaults to today."),
+                from: z.iso.date().optional().describe("Start date YYYY-MM-DD (inclusive). Defaults to 28 days ago."),
+                to: z.iso.date().optional().describe("End date YYYY-MM-DD (inclusive). Defaults to today."),
             },
             annotations: {readOnlyHint: true},
         },
         async ({from, to}) => {
-            const fromMs = from ? Date.parse(`${from}T00:00:00Z`) - 14 * 3600_000 : Date.now() - 28 * 86400_000;
-            const toMs = to ? Date.parse(`${to}T00:00:00Z`) + 38 * 3600_000 : Date.now() + 86400_000;
-            if (Number.isNaN(fromMs) || Number.isNaN(toMs)) throw new Error("Dates must be YYYY-MM-DD");
-            return json(sessionsView(await loadData(env.DB, userId), fromMs, toMs, tz));
+            const today = localDay(Date.now(), tz);
+            return json(sessionsView(await loadData(env.DB, userId), from ?? addDays(today, -28), to ?? today, tz));
         },
     );
 
@@ -118,7 +118,7 @@ function buildServer(env: Env, userId: string): McpServer {
         async ({
                    exercise,
                    day
-               }) => json(slotHistoryView(await loadData(env.DB, userId), exercise, day)),
+               }) => json(slotHistoryView(await loadData(env.DB, userId), tz, exercise, day)),
     );
 
     server.registerTool(

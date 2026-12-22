@@ -4,19 +4,16 @@ import SwiftUI
 
 // MARK: - This week
 
+/// Sessions and sets against the plan, and which days are done.
 struct WeekCard: View {
     var summary: TrainingSummary
 
     private var sessionTint: Color { Theme.volt }
     private var setTint: Color { .cyan }
-    private var volumeTint: Color { Color(red: 1, green: 0.22, blue: 0.37) }
-
-    private var volumeTarget: Double { summary.volumeLastWeek }
 
     var body: some View {
         let sessionProgress = Double(summary.doneSessions) / Double(max(summary.plannedSessions, 1))
         let setProgress = Double(summary.setsThisWeek) / Double(max(summary.plannedSets, 1))
-        let volumeProgress = volumeTarget > 0 ? summary.volumeThisWeek / volumeTarget : (summary.volumeThisWeek > 0 ? 1 : 0)
 
         Card {
             CardLabel(title: "This Week", tint: sessionTint, chevron: false)
@@ -25,49 +22,15 @@ struct WeekCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     RingRow(tint: sessionTint, value: "\(summary.doneSessions)/\(summary.plannedSessions)", unit: "sessions")
                     RingRow(tint: setTint, value: "\(summary.setsThisWeek)/\(summary.plannedSets)", unit: "sets")
-                    RingRow(tint: volumeTint,
-                            value: volumeTarget > 0
-                                ? "\(summary.volumeThisWeek.compact)/\(volumeTarget.compact)"
-                                : summary.volumeThisWeek.compact,
-                            unit: "lb")
                 }
                 Spacer(minLength: 12)
-                RingStack(rings: [(sessionProgress, sessionTint), (setProgress, setTint), (volumeProgress, volumeTint)],
+                RingStack(rings: [(sessionProgress, sessionTint), (setProgress, setTint)],
                           lineWidth: 11, gap: 2)
-                    .frame(width: 96, height: 96)
+                    .frame(width: 76, height: 76)
             }
 
             DayDots(entries: summary.week?.entries ?? [])
-
-            Divider().overlay(Color.white.opacity(0.08))
-
-            HStack(alignment: .top) {
-                StatCell(title: "Volume", value: summary.volumeThisWeek.formatted(.number.precision(.fractionLength(0))),
-                         unit: "lb",
-                         detail: summary.volumeLastWeek > 0 ? "Last week: \(summary.volumeLastWeek.formatted(.number.precision(.fractionLength(0))))" : nil)
-                StatCell(title: "Time", value: Self.duration(summary.minutesThisWeek),
-                         detail: summary.sessionsThisWeek > 0
-                            ? "Avg: \(summary.minutesThisWeek / summary.sessionsThisWeek) min"
-                            : nil)
-            }
-
-            if let line = footer {
-                Text(line).font(.subheadline).foregroundStyle(.secondary)
-            }
         }
-    }
-
-    private var footer: String? {
-        let left = summary.plannedSessions - summary.doneSessions
-        if left <= 0 { return "Every session is done." }
-        if summary.volumeLastWeek > 0, summary.volumeThisWeek > summary.volumeLastWeek {
-            return "Volume is already past last week."
-        }
-        return nil
-    }
-
-    static func duration(_ minutes: Int) -> String {
-        minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes)m"
     }
 }
 
@@ -116,6 +79,7 @@ private struct DayDots: View {
 
 // MARK: - Strength
 
+/// The most trained lifts: top weight, change over four weeks, and a trend line.
 struct StrengthCard: View {
     var summary: TrainingSummary
 
@@ -123,8 +87,7 @@ struct StrengthCard: View {
 
     var body: some View {
         Card {
-            CardLabel(title: "Strength", tint: tint,
-                      trailing: summary.readyCount > 0 ? "\(summary.readyCount) ready to go up" : nil, chevron: false)
+            CardLabel(title: "Strength", tint: tint, trailing: "vs 4 weeks ago", chevron: false)
 
             VStack(spacing: 14) {
                 ForEach(summary.lifts) { lift in
@@ -156,9 +119,6 @@ struct StrengthCard: View {
                     }
                 }
             }
-            Text("Change since 4 weeks ago.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
     }
 }
@@ -183,158 +143,15 @@ private struct ChangeBadge: View {
 
 // MARK: - Health
 
-struct HealthCards: View {
-    @Environment(\.modelContext) private var context
-    @Environment(HealthService.self) private var health
-
-    var body: some View {
-        let resting = MetricStats(health.series[.restingHeartRate])
-        let hrv = MetricStats(health.series[.heartRateVariability])
-        let steps = MetricStats(health.series[.steps])
-        let energy = MetricStats(health.series[.activeEnergy])
-        let vo2 = MetricStats(health.series[.vo2Max])
-        let weight = MetricStats(health.series[.bodyMass])
-
-        if resting == nil, hrv == nil, steps == nil, energy == nil, weight == nil {
-            ConnectHealthCard()
-        } else {
-            if resting != nil || hrv != nil { HeartCard(resting: resting, hrv: hrv) }
-            if steps != nil || energy != nil { ActivityCard(steps: steps, energy: energy, vo2: vo2) }
-            if let weight { WeightCard(stats: weight) }
-        }
-    }
-}
-
-private struct HeartCard: View {
-    var resting: MetricStats?
-    var hrv: MetricStats?
-    private let tint = HealthMetric.restingHeartRate.tint
-
-    var body: some View {
-        NavigationLink(value: resting != nil ? HealthMetric.restingHeartRate : .heartRateVariability) {
-            Card {
-                CardLabel(title: "Heart", tint: tint, trailing: (resting ?? hrv)?.dayLabel)
-                HStack(alignment: .bottom) {
-                    if let resting {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Resting").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                            ValueUnit(value: HealthMetric.restingHeartRate.format(resting.latest.value),
-                                      unit: "bpm", size: 30, tint: .primary)
-                        }
-                        Spacer(minLength: 12)
-                        if resting.points.count > 1 {
-                            Sparkline(points: resting.points, tint: tint).frame(width: 110, height: 40)
-                        }
-                    }
-                }
-                HStack(alignment: .top) {
-                    if let resting {
-                        StatCell(title: "Resting Avg", value: resting.average.map(HealthMetric.restingHeartRate.format) ?? "--",
-                                 unit: "bpm")
-                    }
-                    if let hrv {
-                        StatCell(title: "HRV", value: HealthMetric.heartRateVariability.format(hrv.latest.value), unit: "ms",
-                                 detail: hrv.average.map { "Avg: \(HealthMetric.heartRateVariability.format($0))" })
-                    }
-                }
-                if let line = footer { CardFooter(text: line) }
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var footer: String? {
-        guard let resting, let avg = resting.average else { return nil }
-        let diff = resting.latest.value - avg
-        if diff <= -2 { return "Resting heart rate is below your average." }
-        if diff >= 3 { return "Resting heart rate is above your average." }
-        return nil
-    }
-}
-
-private struct ActivityCard: View {
-    var steps: MetricStats?
-    var energy: MetricStats?
-    var vo2: MetricStats?
-    private let tint = HealthMetric.activeEnergy.tint
-
-    var body: some View {
-        NavigationLink(value: steps != nil ? HealthMetric.steps : .activeEnergy) {
-            Card {
-                CardLabel(title: "Activity", tint: tint, trailing: (steps ?? energy)?.dayLabel)
-                if let steps {
-                    HStack(alignment: .center) {
-                        ValueUnit(value: HealthMetric.steps.format(steps.latest.value), unit: "steps", size: 30, tint: .primary)
-                        Spacer()
-                        if let avg = steps.average, avg > 0 {
-                            ProgressRing(progress: steps.latest.value / avg, tint: HealthMetric.steps.tint, lineWidth: 8)
-                                .frame(width: 48, height: 48)
-                        }
-                    }
-                }
-                HStack(alignment: .top) {
-                    if let steps {
-                        StatCell(title: "Steps Avg", value: steps.average.map(HealthMetric.steps.format) ?? "--")
-                    }
-                    if let energy {
-                        StatCell(title: "Active Energy", value: HealthMetric.activeEnergy.format(energy.latest.value), unit: "cal",
-                                 detail: energy.average.map { "Avg: \(HealthMetric.activeEnergy.format($0))" })
-                    }
-                }
-                if let vo2 {
-                    StatCell(title: "Cardio Fitness", value: HealthMetric.vo2Max.format(vo2.latest.value), unit: "VO₂ max")
-                }
-            }
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct WeightCard: View {
-    var stats: MetricStats
-    private let metric = HealthMetric.bodyMass
-
-    var body: some View {
-        NavigationLink(value: metric) {
-            Card {
-                CardLabel(title: "Body Weight", tint: metric.tint, trailing: stats.dayLabel)
-                HStack(alignment: .bottom) {
-                    ValueUnit(value: metric.format(stats.latest.value), unit: "lb", size: 30, tint: .primary)
-                    Spacer(minLength: 12)
-                    if stats.points.count > 1 {
-                        Sparkline(points: stats.points, tint: metric.tint).frame(width: 110, height: 40)
-                    }
-                }
-                HStack(alignment: .top) {
-                    StatCell(title: "30-Day Change",
-                             value: stats.monthChange.map { ($0 > 0 ? "+" : "") + metric.format($0) } ?? "--",
-                             unit: "lb")
-                    StatCell(title: "30-Day Avg", value: stats.average.map(metric.format) ?? "--", unit: "lb")
-                }
-            }
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct CardFooter: View {
-    var text: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Divider().overlay(Color.white.opacity(0.08))
-            Text(text).font(.subheadline).foregroundStyle(.secondary)
-        }
-    }
-}
-
-private struct ConnectHealthCard: View {
+/// Shown until there is Health data for the pills at the top.
+struct ConnectHealthCard: View {
     @Environment(\.modelContext) private var context
     @Environment(HealthService.self) private var health
 
     var body: some View {
         Card {
             CardLabel(title: "Health", systemImage: "heart.fill", tint: .pink, chevron: false)
-            Text("See heart rate, activity and weight here.")
+            Text("See heart rate, activity and weight at the top.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button {
@@ -353,14 +170,5 @@ private struct ConnectHealthCard: View {
             .buttonStyle(.plain)
             .disabled(!health.isAvailable)
         }
-    }
-}
-
-private extension Double {
-    /// 18450 -> "18.5k", 950 -> "950".
-    var compact: String {
-        self >= 1000
-            ? (self / 1000).formatted(.number.precision(.fractionLength(0...1))) + "k"
-            : formatted(.number.precision(.fractionLength(0)))
     }
 }

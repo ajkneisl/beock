@@ -3,7 +3,7 @@ import SwiftData
 import SwiftUI
 
 /// Home, modeled on the Health app's Summary: metric chips, today's workout as the title, one
-/// suggestion for next week, then stacked cards.
+/// suggestion for next week, then this week and strength.
 struct SummaryView: View {
     @Environment(\.modelContext) private var context
     @Environment(HealthService.self) private var health
@@ -51,7 +51,9 @@ struct SummaryView: View {
                         StrengthCard(summary: summary)
                     }
 
-                    HealthCards()
+                    if !HealthMetric.summaryPills.contains(where: { health.series[$0]?.isEmpty == false }) {
+                        ConnectHealthCard()
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 32)
@@ -60,7 +62,6 @@ struct SummaryView: View {
             .background(Color.black.ignoresSafeArea())
             // No title: the values and the review are the top of the screen.
             .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: HealthMetric.self) { MetricDetailView(metric: $0) }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .refreshable {
                 await health.refresh(context: context)
@@ -155,9 +156,9 @@ private struct SummaryChips: View {
                                      tint: Theme.volt, lineWidth: 4)
                     }
                 }
-                ForEach([HealthMetric.steps, .activeEnergy, .restingHeartRate, .bodyMass]) { metric in
-                    if let stats = MetricStats(health.series[metric]) {
-                        Chip(title: metric.chipTitle, value: metric.chipValue(stats.latest.value), tint: metric.tint) {
+                ForEach(HealthMetric.summaryPills) { metric in
+                    if let value = metric.latest(in: health.series) {
+                        Chip(title: metric.chipTitle, value: metric.chipValue(value), tint: metric.tint) {
                             Image(systemName: metric.symbol).font(.system(size: 15, weight: .semibold))
                         }
                     }
@@ -193,6 +194,13 @@ private struct Chip<Icon: View>: View {
 }
 
 private extension HealthMetric {
+    static let summaryPills: [HealthMetric] = [.steps, .activeEnergy, .restingHeartRate, .bodyMass]
+
+    /// The most recent day's value. Keys are "yyyy-MM-dd", so the largest is the latest.
+    func latest(in series: HealthSeries) -> Double? {
+        series[self]?.max { $0.key < $1.key }?.value
+    }
+
     var chipTitle: String {
         switch self {
         case .restingHeartRate: "Resting HR"

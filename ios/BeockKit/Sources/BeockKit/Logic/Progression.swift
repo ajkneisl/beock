@@ -105,12 +105,14 @@ public enum Progression {
         }
     }
 
+    /// - Parameter isPlanned: `currentWeight` was set in the plan after the last session, so it is
+    ///   already the next weight: nothing is added on top.
     public static func advise(
-        _ target: ProgressionTarget, lastSession: [LoggedSet], currentWeight: Double?
+        _ target: ProgressionTarget, lastSession: [LoggedSet], currentWeight: Double?, isPlanned: Bool = false
     ) -> ProgressionAdvice {
         let count = max(target.sets, 1)
 
-        if allSetsHitTop(target, lastSession: lastSession) {
+        if !isPlanned, allSetsHitTop(target, lastSession: lastSession) {
             let top = lastSession.map(\.weight).max() ?? currentWeight ?? 0
             let from = max(top, currentWeight ?? top)
             let next = from + target.increment

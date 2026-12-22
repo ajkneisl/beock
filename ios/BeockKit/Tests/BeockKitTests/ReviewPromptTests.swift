@@ -64,13 +64,13 @@ struct ReviewPromptTests {
     }
 
     @Test func schemaAvoidsConstraintsTheAPIRejects() throws {
-        let data = try JSONSerialization.data(withJSONObject: WeeklyReviewContent.jsonSchema)
+        let data = try JSONSerialization.data(withJSONObject: ReviewDraft.jsonSchema)
         let text = String(decoding: data, as: UTF8.self)
         for keyword in ["maxItems", "maxLength", "minLength", "minimum", "maximum", "oneOf"] {
             #expect(!text.contains("\"\(keyword)\""), "\(keyword) is not supported by structured outputs")
         }
-        let required = try #require(WeeklyReviewContent.jsonSchema["required"] as? [String])
-        #expect(Set(required) == ["headline", "summary", "wins", "changes"])
+        let required = try #require(ReviewDraft.jsonSchema["required"] as? [String])
+        #expect(Set(required) == ["headline", "summary", "suggestion"])
     }
 
     @Test func promptsHaveNoDashesAndListReadyWeights() {

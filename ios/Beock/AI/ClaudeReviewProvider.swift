@@ -28,7 +28,7 @@ struct ClaudeReviewProvider {
         }
     }
 
-    func review(system: String, user: String) async throws -> WeeklyReviewContent {
+    func review(system: String, user: String) async throws -> ReviewDraft {
         guard !apiKey.isEmpty else { throw ClaudeError.missingKey }
 
         let body: [String: Any] = [
@@ -40,7 +40,7 @@ struct ClaudeReviewProvider {
             "thinking": ["type": "adaptive"],
             "output_config": [
                 "effort": "low",
-                "format": ["type": "json_schema", "schema": WeeklyReviewContent.jsonSchema],
+                "format": ["type": "json_schema", "schema": ReviewDraft.jsonSchema],
             ],
             // On a safety decline, the API retries on a fallback model inside the same call.
             "fallbacks": "default",
@@ -69,7 +69,7 @@ struct ClaudeReviewProvider {
         guard let text = message.content.first(where: { $0.type == "text" })?.text else {
             throw ClaudeError.noContent
         }
-        return try JSONDecoder().decode(WeeklyReviewContent.self, from: Data(text.utf8))
+        return try JSONDecoder().decode(ReviewDraft.self, from: Data(text.utf8))
     }
 
     private struct MessageResponse: Decodable {

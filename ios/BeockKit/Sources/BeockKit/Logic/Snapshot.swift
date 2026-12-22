@@ -30,10 +30,13 @@ public struct SlotInfo: Sendable, Hashable, Identifiable {
     public var repMax: Int
     public var increment: Double
     public var archived: Bool
+    /// The next weight is already set in the plan, so the last session no longer calls for one.
+    public var hasPlannedWeight: Bool
 
     public init(
         id: UUID, dayID: UUID?, dayName: String, exerciseName: String, muscle: Muscle, order: Int,
-        sets: Int, repMin: Int, repMax: Int, increment: Double = 5, archived: Bool = false
+        sets: Int, repMin: Int, repMax: Int, increment: Double = 5, archived: Bool = false,
+        hasPlannedWeight: Bool = false
     ) {
         self.id = id
         self.dayID = dayID
@@ -46,6 +49,7 @@ public struct SlotInfo: Sendable, Hashable, Identifiable {
         self.repMax = repMax
         self.increment = increment
         self.archived = archived
+        self.hasPlannedWeight = hasPlannedWeight
     }
 
     public var target: ProgressionTarget {
@@ -149,7 +153,8 @@ extension SlotInfo {
         self.init(
             id: slot.id, dayID: slot.day?.id, dayName: slot.day?.name ?? "", exerciseName: slot.displayName,
             muscle: slot.exercise?.muscle ?? .chest, order: slot.order, sets: slot.sets, repMin: slot.repMin,
-            repMax: slot.repMax, increment: slot.exercise?.increment ?? 5, archived: slot.archived
+            repMax: slot.repMax, increment: slot.exercise?.increment ?? 5, archived: slot.archived,
+            hasPlannedWeight: slot.hasPlannedWeight
         )
     }
 }
@@ -189,6 +194,18 @@ extension PlanSlot {
             latestLog: lastSet.map { ($0.weight, $0.completedAt) },
             target: targetWeight.flatMap { weight in targetWeightSetAt.map { (weight, $0) } }
         )
-        return Progression.advise(progressionTarget, lastSession: lastSession, currentWeight: weight)
+        return Progression.advise(progressionTarget, lastSession: lastSession, currentWeight: weight,
+                                  isPlanned: hasPlannedWeight(after: lastSet?.completedAt, sets: lastSession))
+    }
+
+    /// The plan's weight was changed since the last session, to something other than its top weight.
+    public var hasPlannedWeight: Bool {
+        hasPlannedWeight(after: latestLog?.completedAt,
+                         sets: lastSessionSets.map { LoggedSet(weight: $0.weight, reps: $0.reps) })
+    }
+
+    private func hasPlannedWeight(after date: Date?, sets: [LoggedSet]) -> Bool {
+        guard let targetWeight, let targetWeightSetAt, let date else { return false }
+        return targetWeightSetAt > date && targetWeight != sets.map(\.weight).max()
     }
 }

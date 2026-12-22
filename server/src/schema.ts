@@ -1,6 +1,8 @@
 // Wire format shared with the iOS app (ios/BeockKit/Sources/BeockKit/Sync/SyncDTOs.swift).
 // Each synced table is described once; push, pull and the MCP tools derive SQL from it.
 
+import {HttpError} from "./http";
+
 export type ColumnKind = "text" | "int" | "real" | "bool";
 
 export interface Column {
@@ -144,24 +146,25 @@ export type ChangeSet = Partial<Record<ChangeKey, Row[]>> & { deletions?: Deleti
 
 /** Validate and convert a wire object into SQL bind values, or throw. */
 export function toBinds(spec: TableSpec, row: Row): (string | number | null)[] {
+    if (!row || typeof row !== "object") throw new HttpError(400, `${spec.table} rows must be objects`);
     return spec.columns.map(({key, kind, nullable}) => {
         const value = row[key];
         if (value === null || value === undefined) {
             if (nullable) return null;
             if (kind === "text" && key === "notes") return "";
-            throw new Error(`${spec.table}.${key} is required`);
+            throw new HttpError(400, `${spec.table}.${key} is required`);
         }
         switch (kind) {
             case "text":
-                if (typeof value !== "string") throw new Error(`${spec.table}.${key} must be a string`);
+                if (typeof value !== "string") throw new HttpError(400, `${spec.table}.${key} must be a string`);
                 return value;
             case "int":
                 if (typeof value !== "number" || !Number.isFinite(value))
-                    throw new Error(`${spec.table}.${key} must be a number`);
+                    throw new HttpError(400, `${spec.table}.${key} must be a number`);
                 return Math.trunc(value);
             case "real":
                 if (typeof value !== "number" || !Number.isFinite(value))
-                    throw new Error(`${spec.table}.${key} must be a number`);
+                    throw new HttpError(400, `${spec.table}.${key} must be a number`);
                 return value;
             case "bool":
                 return value ? 1 : 0;

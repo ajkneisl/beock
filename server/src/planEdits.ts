@@ -51,18 +51,13 @@ export const defaultIncrement = (equipment: Equipment) => (equipment === "plateL
 export const newId = () => crypto.randomUUID().toUpperCase();
 
 type Kind = "exercise" | "planDay" | "planSlot";
-const TABLE: Record<Kind, string> = {
-    exercise: "exercises",
-    planDay: "plan_days",
-    planSlot: "plan_slots"
-};
 
 /** One live row in wire format (keys as the app sends them), found case-insensitively by id. */
 async function getRow(db: D1Database, userId: string, kind: Kind, id: string): Promise<Row> {
     const spec = TABLE_BY_KIND.get(kind)!;
     const row = await db
         .prepare(`SELECT *
-                  FROM ${TABLE[kind]}
+                  FROM ${spec.table}
                   WHERE user_id = ?1
                     AND id = ?2 COLLATE NOCASE
                     AND deleted = 0`)
@@ -76,7 +71,7 @@ async function listRows(db: D1Database, userId: string, kind: Kind, where = "", 
     const spec = TABLE_BY_KIND.get(kind)!;
     const {results} = await db
         .prepare(`SELECT *
-                  FROM ${TABLE[kind]}
+                  FROM ${spec.table}
                   WHERE user_id = ?1
                     AND deleted = 0 ${where}`)
         .bind(userId, ...binds)
@@ -99,10 +94,15 @@ function renumber(rows: Row[], now: number): Row[] {
     }]));
 }
 
-/** Insert `item` at a 1-based position (end when omitted) and renumber. */
-function placeAt<T>(list: T[], item: T, position?: number): T[] {
-    const index = position === undefined ? list.length : Math.min(Math.max(position - 1, 0), list.length);
-    return [...list.slice(0, index), item, ...list.slice(index)];
+/**
+ * Puts `item` at a 1-based position among `others` (end when omitted). Returns where it landed and
+ * the rows to write: the item, and any row its place moved.
+ */
+function place(others: Row[], item: Row, position: number | undefined, now: number) {
+    const index = position === undefined ? others.length : Math.min(Math.max(position - 1, 0), others.length);
+    const placed = {...item, order: index + 1};
+    const ordered = [...others.slice(0, index), placed, ...others.slice(index)];
+    return {position: index + 1, written: [placed, ...renumber(ordered, now)]};
 }
 
 // MARK: Exercises
@@ -258,17 +258,13 @@ export async function addSlot(
         updatedAt: now,
     };
     const slot = applySlotFields(base, fields, now);
-    const ordered = placeAt(await daySlots(db, userId, String(day.id)), slot, fields.position);
-    const changed = renumber(ordered, now);
-    const written = changed.some((r) => r.id === slot.id)
-        ? changed
-        : [...changed, {...slot, order: ordered.indexOf(slot) + 1}];
+    const {position, written} = place(await daySlots(db, userId, String(day.id)), slot, fields.position, now);
     await push(db, userId, {planSlots: written});
     return {
         slotId: slot.id,
         day: day.name,
         exercise: exercise.name,
-        position: ordered.indexOf(slot) + 1
+        position
     };
 }
 
@@ -370,13 +366,9 @@ export async function createDay(db: D1Database, userId: string, fields: DayField
         order: 0,
         updatedAt: now
     }, fields, now);
-    const ordered = placeAt(await allDays(db, userId), day, fields.position);
-    const changed = renumber(ordered, now);
-    const written = changed.some((r) => r.id === day.id)
-        ? changed
-        : [...changed, {...day, order: ordered.indexOf(day) + 1}];
+    const {position, written} = place(await allDays(db, userId), day, fields.position, now);
     await push(db, userId, {planDays: written});
-    return {dayId: day.id, name: day.name, position: ordered.indexOf(day) + 1};
+    return {dayId: day.id, name: day.name, position};
 }
 
 export async function updateDay(db: D1Database, userId: string, id: string, fields: DayFields) {
@@ -387,12 +379,7 @@ export async function updateDay(db: D1Database, userId: string, id: string, fiel
     let written: Row[] = [next];
     if (fields.position !== undefined) {
         const others = (await allDays(db, userId)).filter((d) => d.id !== row.id);
-        const ordered = placeAt(others, next, fields.position);
-        written = renumber(ordered, now);
-        if (!written.some((r) => r.id === row.id)) written.push({
-            ...next,
-            order: ordered.indexOf(next) + 1
-        });
+        written = place(others, next, fields.position, now).written;
     }
     await push(db, userId, {planDays: written});
     return {dayId: row.id, name: next.name};

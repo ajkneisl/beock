@@ -7,7 +7,6 @@ final class SyncService {
     private(set) var isSyncing = false
     private(set) var lastSync: Date? = UserDefaults.standard.object(forKey: "lastSync") as? Date
     private(set) var lastError: String?
-    private(set) var lastResult: SyncResult?
 
     /// Push local changes and pull remote ones. Safe to call often; no-ops when signed out.
     func syncNow(context: ModelContext, settings: AppSettings) async {
@@ -15,7 +14,7 @@ final class SyncService {
         isSyncing = true
         defer { isSyncing = false }
         do {
-            lastResult = try await SyncEngine(context: context, config: config).sync()
+            try await SyncEngine(context: context, config: config).sync()
             lastSync = .now
             lastError = nil
             UserDefaults.standard.set(lastSync, forKey: "lastSync")
@@ -34,7 +33,6 @@ final class SyncService {
         SyncEngine.resetCursor()
         UserDefaults.standard.removeObject(forKey: "lastSync")
         lastSync = nil
-        lastResult = nil
         lastError = nil
     }
 }

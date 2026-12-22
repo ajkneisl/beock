@@ -325,6 +325,20 @@ extension ModelContext {
         delete(set)
     }
 
+    /// Deletes one set of a workout and numbers the exercise's other sets 1, 2, 3 again, so the next
+    /// one logged doesn't repeat a number.
+    public func deleteAndRenumber(_ set: SetLog) {
+        let others = (set.session?.sets ?? [])
+            .filter { $0.id != set.id && $0.slot?.id == set.slot?.id }
+            .sorted { $0.setNumber < $1.setNumber }
+        set.session?.touch()
+        deleteSynced(set)
+        for (index, other) in others.enumerated() where other.setNumber != index + 1 {
+            other.setNumber = index + 1
+            other.touch()
+        }
+    }
+
     public func deleteSynced(_ session: WorkoutSession) {
         for set in session.sets { insert(PendingDeletion(kind: .setLog, recordID: set.id.uuidString)) }
         insert(PendingDeletion(kind: .session, recordID: session.id.uuidString))

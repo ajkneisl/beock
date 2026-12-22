@@ -2,17 +2,16 @@ import {
     appleSignIn,
     deleteAccount,
     getMcpToken,
-    HttpError,
     login,
     logout,
     me,
-    readBody,
     register,
     rotateMcpToken,
 } from "./accounts";
 import {AppleKeyCache} from "./apple";
 import type {AppleFetch, AppleKeyConfig} from "./appleRevoke";
 import {authenticate, type Principal, type TokenKind} from "./auth";
+import {HttpError, optionalBody, readBody} from "./http";
 import {handleMcp} from "./mcp";
 import {pull, push} from "./sync";
 import type {ChangeSet} from "./schema";
@@ -36,19 +35,6 @@ function appleKeyConfig(env: Env): AppleKeyConfig | null {
 }
 
 const SIGN_IN_PATHS = new Set(["/api/auth/register", "/api/auth/login", "/api/auth/apple"]);
-
-/** A body is optional on DELETE /api/account (only Apple accounts send one). */
-async function optionalBody(request: Request): Promise<Record<string, unknown>> {
-    if (!request.headers.get("Content-Length") && !request.body) return {};
-    const text = await request.text();
-    if (!text.trim()) return {};
-    try {
-        const body = JSON.parse(text);
-        return body && typeof body === "object" && !Array.isArray(body) ? body : {};
-    } catch {
-        throw new HttpError(400, "Invalid JSON body");
-    }
-}
 
 export interface AppDeps {
     appleKeys?: AppleKeyCache;
@@ -127,7 +113,8 @@ export function createApp(deps: AppDeps = {}) {
 
             // MCP: bearer header, or a secret path segment for clients that can't send headers.
             if (path === "/mcp" || path.startsWith("/mcp/")) {
-                const pathToken = path.startsWith("/mcp/") ? decodeURIComponent(path.slice(5)) : null;
+                // Tokens are hex, so the path needs no decoding.
+                const pathToken = path.startsWith("/mcp/") ? path.slice(5) : null;
                 const principal = await authenticate(
                     env.DB,
                     bearer(request) ?? pathToken,
@@ -143,8 +130,8 @@ export function createApp(deps: AppDeps = {}) {
                     return await route(request, env, url, path);
                 } catch (error) {
                     if (error instanceof HttpError) return json({error: error.message}, error.status);
-                    const message = error instanceof Error ? error.message : String(error);
-                    return json({error: message}, 400);
+                    console.error(error);
+                    return json({error: "Something went wrong. Try again."}, 500);
                 }
             }
 

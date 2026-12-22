@@ -1,7 +1,6 @@
 import BeockKit
 import SwiftData
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The plan: one compact card per day. Tap a day for its exercises and details; tap play to start.
 struct PlanView: View {
@@ -18,8 +17,6 @@ struct PlanView: View {
     @State private var showAddDay = false
     @State private var newDayName = ""
     @State private var blockedDeletion: PlanDay?
-    @State private var showFileImporter = false
-    @State private var importMessage: String?
 
     var body: some View {
         NavigationStack {
@@ -59,27 +56,6 @@ struct PlanView: View {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text("It has logged sets. Archive its exercises instead.")
-            }
-            .alert(
-                "Import",
-                isPresented: Binding(get: { importMessage != nil }, set: { if !$0 { importMessage = nil } })
-            ) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(importMessage ?? "")
-            }
-            .fileImporter(
-                isPresented: $showFileImporter,
-                allowedContentTypes: [UTType(filenameExtension: "md") ?? .plainText, .plainText]
-            ) { result in
-                switch result {
-                case let .success(url):
-                    let scoped = url.startAccessingSecurityScopedResource()
-                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    importNote(try? String(contentsOf: url, encoding: .utf8))
-                case let .failure(error):
-                    importMessage = error.localizedDescription
-                }
             }
         }
     }
@@ -122,14 +98,13 @@ struct PlanView: View {
         ContentUnavailableView {
             Label("No Plan", systemImage: "dumbbell")
         } description: {
-            Text("Add a day or import a Gym.md file.")
+            Text("Add a day to get started.")
         } actions: {
             Button("Add a Day") {
                 newDayName = ""
                 showAddDay = true
             }
             .buttonStyle(VoltCapsuleStyle(compact: true))
-            Button("Import File") { showFileImporter = true }
         }
     }
 
@@ -175,20 +150,6 @@ struct PlanView: View {
         }
         try? context.save()
         watch.sendPlan(context: context)
-    }
-
-    private func importNote(_ text: String?) {
-        guard let text else {
-            importMessage = "Couldn't read the note."
-            return
-        }
-        do {
-            let summary = try GymNoteImporter.importPlan(GymNoteImporter.parse(text), into: context)
-            watch.sendPlan(context: context)
-            importMessage = "\(summary.days) days, \(summary.slots) exercises, \(summary.sessions) sessions."
-        } catch {
-            importMessage = "Import failed: \(error.localizedDescription)"
-        }
     }
 }
 

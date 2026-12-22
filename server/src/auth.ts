@@ -169,6 +169,7 @@ export async function deleteUser(db: D1Database, userId: string): Promise<void> 
                                          FROM ${t.table}
                                          WHERE user_id = ?1`).bind(userId)),
         db.prepare("DELETE FROM auth_tokens WHERE user_id = ?1").bind(userId),
+        db.prepare("DELETE FROM login_failures WHERE email = (SELECT email FROM users WHERE id = ?1)").bind(userId),
         db.prepare("DELETE FROM users WHERE id = ?1").bind(userId),
     ]);
 }

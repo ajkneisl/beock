@@ -2,7 +2,6 @@ import BeockKit
 import SwiftData
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @Environment(\.modelContext) private var context
@@ -12,20 +11,22 @@ struct SettingsView: View {
     @Environment(SyncService.self) private var sync
     @Environment(HealthService.self) private var health
     @Environment(CalendarService.self) private var calendar
-    @Environment(PhoneWatchBridge.self) private var watch
 
     @Query(sort: \PlanDay.order) private var days: [PlanDay]
-
-    @State private var showFileImporter = false
-    @State private var pendingImport: String?
-    @State private var confirmImport = false
-    @State private var importMessage: String?
 
     @State private var confirmSignOut = false
     @State private var confirmDelete = false
     @State private var confirmRotate = false
     @State private var confirmServer = false
     @State private var signingOut = false
+    /// Set when signing out would lose changes that couldn't be synced.
+    @State private var unsynced: UnsyncedSignOut?
+
+    private struct UnsyncedSignOut {
+        var changes: UnsyncedChanges
+        /// The server to switch to afterwards, when that is why we're signing out.
+        var newServer: String?
+    }
     @State private var copied = false
     @State private var serverDraft = ""
 
@@ -33,13 +34,11 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 accountSection
+                connectionsSection
                 claudeSection
-                healthSection
                 aiSection(settings: settings)
-                calendarSection
-                watchSection
-                dataSection
                 advancedSection(settings: settings)
+                signOutSection
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -47,36 +46,20 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .disabled(signingOut)
+            .alert("Not Synced", isPresented: Binding(get: { unsynced != nil }, set: { if !$0 { unsynced = nil } }),
+                   presenting: unsynced) { pending in
+                Button("Sign Out Anyway", role: .destructive) {
+                    signOut(newServer: pending.newServer, losingChanges: true)
+                }
+                Button("Cancel", role: .cancel) { serverDraft = settings.serverURL }
+            } message: { pending in
+                Text(pending.changes.warning + (sync.lastError.map { " \($0)" } ?? ""))
+            }
             .task {
                 serverDraft = settings.serverURL
+                health.updateConnection()
                 await auth.refreshUser()
                 if auth.mcpURL == nil { await auth.loadMCP() }
-            }
-            .fileImporter(
-                isPresented: $showFileImporter,
-                allowedContentTypes: [UTType(filenameExtension: "md") ?? .plainText, .plainText]
-            ) { result in
-                switch result {
-                case let .success(url):
-                    let scoped = url.startAccessingSecurityScopedResource()
-                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    do {
-                        requestImport(try String(contentsOf: url, encoding: .utf8))
-                    } catch {
-                        importMessage = "Couldn't read the file."
-                    }
-                case .failure:
-                    importMessage = "Couldn't open the file."
-                }
-            }
-            .confirmationDialog("Import into your plan?", isPresented: $confirmImport, titleVisibility: .visible) {
-                Button("Import") {
-                    if let markdown = pendingImport { runImport(markdown) }
-                    pendingImport = nil
-                }
-                Button("Cancel", role: .cancel) { pendingImport = nil }
-            } message: {
-                Text("Adds days next to your current \(days.count).")
             }
         }
     }
@@ -113,7 +96,12 @@ struct SettingsView: View {
             if let error = sync.lastError {
                 Text(error).font(.footnote).foregroundStyle(.red)
             }
+        }
+    }
 
+    /// Last on the page, away from everyday settings.
+    private var signOutSection: some View {
+        Section {
             Button {
                 confirmSignOut = true
             } label: {
@@ -143,10 +131,14 @@ struct SettingsView: View {
         }
     }
 
-    private func signOut() {
+    private func signOut(newServer: String? = nil, losingChanges: Bool = false) {
         signingOut = true
         Task {
-            await auth.signOut()
+            if let changes = await auth.signOut(losingChanges: losingChanges) {
+                unsynced = UnsyncedSignOut(changes: changes, newServer: newServer)
+            } else if let newServer {
+                settings.serverURL = newServer
+            }
             signingOut = false
         }
     }
@@ -197,11 +189,38 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Health
+    // MARK: Connections
 
-    private var healthSection: some View {
-        Section("Health") {
-            if health.isAvailable {
+    private var connectionsSection: some View {
+        Section {
+            healthRow
+            if let error = health.lastError {
+                Text(error).font(.footnote).foregroundStyle(.red)
+            }
+            calendarRow
+            if let error = calendar.lastError {
+                Text(error).font(.footnote).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Connections")
+        } footer: {
+            if health.isAvailable, health.connection == .denied {
+                Text("To save workouts, allow Beock in the Health app under your profile, Apps.")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var healthRow: some View {
+        if !health.isAvailable {
+            LabeledContent("Apple Health", value: "Not available")
+        } else {
+            switch health.connection {
+            case .connected:
+                LabeledContent("Apple Health") { connectedLabel }
+            case .denied:
+                LabeledContent("Apple Health", value: "No access")
+            case .notConnected:
                 Button {
                     Task {
                         await health.requestAuthorization()
@@ -214,13 +233,33 @@ struct SettingsView: View {
                         if health.isRefreshing { ProgressView() }
                     }
                 }
-            } else {
-                Text("Not available on this device").foregroundStyle(.secondary)
-            }
-            if let error = health.lastError {
-                Text(error).font(.footnote).foregroundStyle(.red)
             }
         }
+    }
+
+    @ViewBuilder
+    private var calendarRow: some View {
+        if calendar.hasAccess {
+            LabeledContent("Calendar") { connectedLabel }
+            Button("Update Calendar Events") {
+                calendar.apply(days: days)
+                try? context.save()
+            }
+            .disabled(!days.contains { $0.weekday != nil })
+        } else {
+            Button("Connect Calendar") {
+                Task { await calendar.requestAccess() }
+            }
+        }
+    }
+
+    private var connectedLabel: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "checkmark.circle.fill")
+            Text("Connected")
+        }
+        .foregroundStyle(.green)
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: AI
@@ -240,53 +279,6 @@ struct SettingsView: View {
                 if AppleReviewProvider.availabilityDescription != nil {
                     Text("Not available on this device").font(.footnote).foregroundStyle(.orange)
                 }
-            }
-        }
-    }
-
-    // MARK: Calendar
-
-    private var calendarSection: some View {
-        Section("Calendar") {
-            if calendar.hasAccess {
-                Button("Update Events") {
-                    calendar.apply(days: days)
-                    try? context.save()
-                }
-                .disabled(!days.contains { $0.weekday != nil })
-            } else {
-                Button("Allow Calendar") {
-                    Task { await calendar.requestAccess() }
-                }
-            }
-            if let error = calendar.lastError {
-                Text(error).font(.footnote).foregroundStyle(.red)
-            }
-        }
-    }
-
-    // MARK: Watch
-
-    private var watchSection: some View {
-        Section("Apple Watch") {
-            if watch.isPaired {
-                Button("Send Plan to Watch") { watch.sendPlan(context: context) }
-                if let received = watch.lastReceived {
-                    LabeledContent("Last workout", value: received.formatted(.relative(presentation: .named)))
-                }
-            } else {
-                Text("No watch paired").foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    // MARK: Data
-
-    private var dataSection: some View {
-        Section("Data") {
-            Button("Import Gym.md") { showFileImporter = true }
-            if let importMessage {
-                Text(importMessage).font(.footnote).foregroundStyle(.secondary)
             }
         }
     }
@@ -330,39 +322,6 @@ struct SettingsView: View {
     }
 
     private func switchServer() {
-        let target = normalized(serverDraft)
-        signingOut = true
-        Task {
-            await auth.signOut()
-            settings.serverURL = target
-            signingOut = false
-        }
-    }
-
-    // MARK: Import
-
-    private func requestImport(_ markdown: String) {
-        if days.isEmpty {
-            runImport(markdown)
-        } else {
-            pendingImport = markdown
-            confirmImport = true
-        }
-    }
-
-    private func runImport(_ markdown: String) {
-        let plan = GymNoteImporter.parse(markdown)
-        guard !plan.days.isEmpty else {
-            importMessage = "No plan days found."
-            return
-        }
-        do {
-            let summary = try GymNoteImporter.importPlan(plan, into: context)
-            importMessage = "Imported \(summary.days) days, \(summary.sessions) sessions."
-            watch.sendPlan(context: context)
-            Task { await sync.syncNow(context: context, settings: settings) }
-        } catch {
-            importMessage = "Import failed."
-        }
+        signOut(newServer: normalized(serverDraft))
     }
 }

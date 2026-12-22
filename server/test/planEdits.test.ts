@@ -62,7 +62,7 @@ async function seeded() {
     return db;
 }
 
-const plan = async (db: D1Database) => planView(await loadData(db, U));
+const plan = async (db: D1Database) => planView(await loadData(db, U), "UTC");
 
 describe("plan edits", () => {
     it("creates an exercise with an app-style id and its category, without duplicates", async () => {

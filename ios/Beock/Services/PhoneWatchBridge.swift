@@ -14,8 +14,6 @@ import WatchConnectivity
 @Observable
 final class PhoneWatchBridge: NSObject, WCSessionDelegate {
     private let container: ModelContainer
-    private(set) var isPaired = false
-    private(set) var lastReceived: Date?
     /// Bumped when the watch changes the sets of the open workout, so SessionView can follow.
     private(set) var remoteSetsRevision = 0
 
@@ -38,11 +36,15 @@ final class PhoneWatchBridge: NSObject, WCSessionDelegate {
     @ObservationIgnored private var written: [UUID: HKWorkout] = [:]
     @ObservationIgnored private var pendingEffort: [UUID: Int] = [:]
     @ObservationIgnored private let healthStore = HKHealthStore()
+    @ObservationIgnored private var planUpdates: Task<Void, Never>?
+    /// The plan the watch was last given, so saves that don't change it send nothing.
+    @ObservationIgnored private var sentDays: [WatchDay]?
 
     init(container: ModelContainer) {
         self.container = container
         super.init()
         guard WCSession.isSupported() else { return }
+        keepPlanInSync()
         WCSession.default.delegate = self
         WCSession.default.activate()
     }
@@ -52,15 +54,38 @@ final class PhoneWatchBridge: NSObject, WCSessionDelegate {
             && WCSession.default.isPaired && WCSession.default.isWatchAppInstalled
     }
 
+    /// Sends the plan after every saved change to it, wherever it was made. Waits a moment so a
+    /// burst of saves is sent once. Not while a workout is on screen: each logged set would change
+    /// the suggested weights, and finishing sends the plan anyway.
+    private func keepPlanInSync() {
+        planUpdates = Task { [weak self, container] in
+            let saves = NotificationCenter.default.notifications(named: ModelContext.didSave)
+                .map { _ in () }
+            var pending: Task<Void, Never>?
+            for await _ in saves {
+                pending?.cancel()
+                pending = Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled, let self, self.appState?.activeSession?.isActive != true else { return }
+                    self.sendPlan(context: container.mainContext)
+                }
+            }
+        }
+    }
+
     func sendPlan(context: ModelContext) {
-        guard canReachWatch,
-              let days = try? context.fetch(FetchDescriptor<PlanDay>()),
-              let data = try? JSONEncoder().encode(WatchPlan(days: days))
-        else { return }
+        guard canReachWatch, let days = try? context.fetch(FetchDescriptor<PlanDay>()) else { return }
+        let plan = WatchPlan(days: days)
+        guard plan.days != sentDays, let data = try? JSONEncoder().encode(plan) else { return }
         // The application context is one dictionary: keep the live workout next to the plan.
         var payload = WCSession.default.applicationContext
         payload[WatchKeys.plan] = data
-        try? WCSession.default.updateApplicationContext(payload)
+        do {
+            try WCSession.default.updateApplicationContext(payload)
+            sentDays = plan.days
+        } catch {
+            // Left unsent, so the next save or opening the app tries again.
+        }
     }
 
     /// Puts the last known rest and pause of this workout into the rest timer, for a SessionView
@@ -276,7 +301,6 @@ final class PhoneWatchBridge: NSObject, WCSessionDelegate {
 
         let setsChanged = lastState[id]?.sets != state.sets
         lastState[id] = state
-        lastReceived = .now
         let isOnScreen = appState?.activeSession?.id == id
 
         if state.discarded {
@@ -320,12 +344,18 @@ final class PhoneWatchBridge: NSObject, WCSessionDelegate {
     // MARK: WCSessionDelegate
 
     nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
-        let paired = session.isPaired
         let live = session.receivedApplicationContext[WatchKeys.live] as? Data
         Task { @MainActor in
-            self.isPaired = paired
             self.sendPlan(context: self.container.mainContext)
             if let live { self.receive(liveData: live) }
+        }
+    }
+
+    /// A watch was paired or the watch app was installed: it needs the plan.
+    nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
+        Task { @MainActor in
+            self.sentDays = nil
+            self.sendPlan(context: self.container.mainContext)
         }
     }
 

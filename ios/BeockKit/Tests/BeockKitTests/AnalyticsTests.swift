@@ -65,10 +65,7 @@ struct AnalyticsTests {
         #expect(!Analytics.nudges(snap, now: date("2026-12-15"), calendar: calendar).contains { $0.kind == .skippedDay })
 
         let sources = ReviewSources(snapshot: snap, health: [:], compact: false, now: date("2026-12-15"), calendar: calendar)
-        #expect(sources.weeksScored == 2)
-        #expect(sources.workouts == 2)
-        #expect(sources.olderWorkouts == 7)
-        #expect(sources.lines.first?.contains("the week you joined") == true)
+        #expect(sources.lines == ["2 workouts over 2 weeks"])
 
         let prompt = ReviewPrompt.userMessage(snapshot: snap, health: [:], now: date("2026-12-15"), calendar: calendar)
         #expect(prompt.contains("earlier weeks are not scored"))

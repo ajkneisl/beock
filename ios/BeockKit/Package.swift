@@ -13,8 +13,7 @@ let package = Package(
         ),
         .testTarget(
             name: "BeockKitTests",
-            dependencies: ["BeockKit"],
-            resources: [.copy("Fixtures")]
+            dependencies: ["BeockKit"]
         ),
     ]
 )

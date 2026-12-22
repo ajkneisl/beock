@@ -18,7 +18,14 @@ enum AIProvider: String, CaseIterable, Identifiable {
 /// User settings. Secrets live in the Keychain; everything else in UserDefaults.
 @Observable
 final class AppSettings {
-    static let defaultServerURL = "https://beock.sho-253.workers.dev"
+    static let defaultServerURL = "https://beock.umn.app"
+    /// The server's first address. It still works, but anything saved with it moves to the new one.
+    private static let oldServerURL = "https://beock.sho-253.workers.dev"
+
+    static func movedToCurrentServer(_ url: String) -> String {
+        guard url == oldServerURL || url.hasPrefix(oldServerURL + "/") else { return url }
+        return defaultServerURL + url.dropFirst(oldServerURL.count)
+    }
 
     private let defaults = UserDefaults.standard
 
@@ -45,7 +52,7 @@ final class AppSettings {
 
     init() {
         let storedURL = defaults.string(forKey: "serverURL")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        serverURL = storedURL.isEmpty ? Self.defaultServerURL : storedURL
+        serverURL = storedURL.isEmpty ? Self.defaultServerURL : Self.movedToCurrentServer(storedURL)
         aiProvider = AIProvider(rawValue: defaults.string(forKey: "aiProvider") ?? "") ?? .apple
         claudeModel = defaults.string(forKey: "claudeModel") ?? "claude-opus-5-5"
         sessionToken = Keychain.get("sessionToken") ?? ""
