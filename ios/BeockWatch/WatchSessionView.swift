@@ -11,6 +11,9 @@ struct WatchSessionView: View {
     @State private var page = Page.main
     @State private var confirmEnd = false
     @State private var showList = false
+    /// Bumped when the exercise list closes, to rebuild the main page: after a sheet, watchOS leaves
+    /// the reps and weight tiles on screen but no longer lets them take focus or the Crown.
+    @State private var listCloses = 0
 
     enum Page: Hashable { case controls, main, metrics }
 
@@ -20,6 +23,7 @@ struct WatchSessionView: View {
                 ControlsPage(model: model, onEnd: { confirmEnd = true }, onAction: { page = .main })
                     .tag(Page.controls)
                 MainPage(model: model, onFinish: save)
+                    .id(listCloses)
                     .tag(Page.main)
                 MetricsPage(model: model)
                     .tag(Page.metrics)
@@ -39,7 +43,7 @@ struct WatchSessionView: View {
             }
         }
         .interactiveDismissDisabled()
-        .sheet(isPresented: $showList) {
+        .sheet(isPresented: $showList, onDismiss: { listCloses += 1 }) {
             WatchExerciseListSheet(model: model) { index in
                 model.focus(index: index)
                 page = .main
@@ -149,6 +153,8 @@ private struct SetPage: View {
                 .buttonStyle(VoltCapsuleButtonStyle())
                 .doubleTapAction()
                 .padding(.top, 6)
+
+                SetCountRow(model: model, slot: slot)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -212,6 +218,44 @@ private struct ValueTile: View {
     }
 }
 
+/// "− 4 sets +" under the main button: how many sets this exercise gets, in this workout only.
+private struct SetCountRow: View {
+    var model: WatchSessionModel
+    var slot: WatchSlot
+
+    var body: some View {
+        HStack(spacing: 6) {
+            button("minus", "Remove set", change: -1)
+            Text(slot.sets == 1 ? "1 set" : "\(slot.sets) sets")
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+            button("plus", "Add set", change: 1)
+        }
+        .padding(.top, 6)
+    }
+
+    private func button(_ symbol: String, _ label: String, change: Int) -> some View {
+        let enabled = model.canAdjustSets(of: slot, by: change)
+        return Button {
+            model.adjustSets(of: slot, by: change)
+            WKInterfaceDevice.current().play(.click)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(WatchTheme.volt)
+                .frame(width: 48, height: 36)
+                .background(WatchTheme.voltFill, in: .capsule)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityLabel(label)
+    }
+}
+
 private struct RestPage: View {
     var model: WatchSessionModel
 
@@ -250,6 +294,10 @@ private struct RestPage: View {
                         .buttonStyle(VoltCapsuleButtonStyle())
                         .doubleTapAction()
                 }
+
+                if let next = model.focusedSlot {
+                    SetCountRow(model: model, slot: next)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -278,6 +326,15 @@ private struct CompletePage: View {
                 .buttonStyle(VoltCapsuleButtonStyle())
                 .doubleTapAction()
                 .padding(.top, 8)
+
+                if let slot = model.focusedSlot {
+                    Text(slot.name)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.top, 8)
+                    SetCountRow(model: model, slot: slot)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

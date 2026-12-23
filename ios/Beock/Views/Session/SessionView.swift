@@ -104,7 +104,6 @@ struct SessionView: View {
                     page = 0
                 },
                 onToggleSkip: toggleSkip,
-                onAdjustSets: adjustSets,
                 onMove: moveExercises
             )
             .presentationDetents([.medium, .large])
@@ -223,6 +222,7 @@ struct SessionView: View {
                 nextLabel: nextLabel(after: slot),
                 onEdit: { entry = $0 },
                 onEditSet: { editingSet = $0 },
+                onAdjustSets: { adjustSets(slot, by: $0) },
                 onList: { showList = true }
             )
         } else {
@@ -537,6 +537,7 @@ private struct SessionExercisePanel: View {
     var nextLabel: String
     var onEdit: (SessionEntryField) -> Void
     var onEditSet: (SetLog) -> Void
+    var onAdjustSets: (Int) -> Void
     var onList: () -> Void
 
     private var steps: WeightSteps { slot.exercise?.weightSteps ?? WeightSteps(start: 0, step: 5) }
@@ -582,7 +583,7 @@ private struct SessionExercisePanel: View {
             }
 
             SessionSetStrip(planned: session.setCount(for: slot), done: done, targets: advice.prefill.map(\.weight),
-                            onEdit: onEditSet)
+                            onEdit: onEditSet, onAdjust: onAdjustSets)
 
             SessionValueTile(
                 label: done.count < setCount ? "REPS · SET \(done.count + 1) OF \(setCount)" : "REPS · EXTRA SET",
@@ -619,15 +620,17 @@ private struct SessionExercisePanel: View {
 }
 
 /// One chip per set: logged sets in solid volt (tap to edit), the current set outlined, the
-/// rest dim with their planned weight.
+/// rest dim with their planned weight. − and + at the ends remove or add a set, for this workout only.
 private struct SessionSetStrip: View {
     var planned: Int
     var done: [SetLog]
     var targets: [Double?]
     var onEdit: (SetLog) -> Void
+    var onAdjust: (Int) -> Void
 
     var body: some View {
         HStack(spacing: 6) {
+            adjustButton("minus", "Remove set", change: -1)
             ForEach(0..<max(planned, done.count, 1), id: \.self) { index in
                 if done.indices.contains(index) {
                     let set = done[index]
@@ -649,8 +652,26 @@ private struct SessionSetStrip: View {
                         .background(Theme.raised, in: shape)
                 }
             }
+            adjustButton("plus", "Add set", change: 1)
         }
         .frame(height: 56)
+        .sensoryFeedback(.selection, trigger: planned)
+    }
+
+    private func adjustButton(_ symbol: String, _ label: String, change: Int) -> some View {
+        let enabled = WorkoutLayout.allowedSets(done: done.count).contains(planned + change)
+        return Button { onAdjust(change) } label: {
+            Image(systemName: symbol)
+                .font(.headline.weight(.bold))
+                .foregroundStyle(Theme.volt)
+                .frame(width: 40)
+                .frame(maxHeight: .infinity)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityLabel(label)
     }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }

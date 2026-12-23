@@ -2,8 +2,8 @@ import BeockKit
 import SwiftUI
 
 /// Every exercise in the workout, like the list on the phone: target, weight and the sets done so
-/// far. Tap one to jump to it, − and + change its sets, and hold and drag (or swipe) to move it.
-/// Changes are for this workout only.
+/// far. Tap one to jump to it, hold and drag (or swipe) to move it, for this workout only.
+/// Sets are added and removed on the workout screen.
 struct WatchExerciseListSheet: View {
     var model: WatchSessionModel
     var onJump: (Int) -> Void
@@ -62,12 +62,7 @@ private struct ExerciseRow: View {
             // Plain buttons, so each part of the row takes its own taps.
             Button(action: onJump) { title }
                 .buttonStyle(.plain)
-            HStack(spacing: 4) {
-                setButton("minus", "Remove set", change: -1)
-                setDots
-                    .frame(maxWidth: .infinity)
-                setButton("plus", "Add set", change: 1)
-            }
+            setDots
         }
         .padding(.vertical, 4)
     }
@@ -98,7 +93,7 @@ private struct ExerciseRow: View {
         .contentShape(.rect)
     }
 
-    /// A dot per set, or "2/9" when there are too many to fit between the buttons.
+    /// A dot per set, or "2/9" when there are too many to fit.
     private var setDots: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 3) {
@@ -113,22 +108,6 @@ private struct ExerciseRow: View {
         .font(.system(size: 13))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(done) of \(slot.sets) sets done")
-    }
-
-    private func setButton(_ symbol: String, _ label: String, change: Int) -> some View {
-        let enabled = model.canAdjustSets(of: slot, by: change)
-        return Button { model.adjustSets(of: slot, by: change) } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(WatchTheme.volt)
-                .frame(width: 36, height: 32)
-                .background(WatchTheme.volt.opacity(0.25), in: .capsule)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
-        .accessibilityLabel(label)
     }
 
     private var detail: String {

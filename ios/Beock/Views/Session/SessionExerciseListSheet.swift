@@ -1,8 +1,8 @@
 import BeockKit
 import SwiftUI
 
-/// Every exercise in the session as a compact row. Tap to jump, swipe to skip, − and + to change
-/// its sets, hold and drag to reorder. Order and set changes are for this workout only.
+/// Every exercise in the session as a compact row. Tap to jump, swipe to skip, hold and drag
+/// to reorder (this workout only). Sets are added and removed on the exercise screen.
 struct SessionExerciseListSheet: View {
     var slots: [PlanSlot]
     var session: WorkoutSession
@@ -11,7 +11,6 @@ struct SessionExerciseListSheet: View {
     var weightFor: (PlanSlot) -> Double?
     var onJump: (PlanSlot) -> Void
     var onToggleSkip: (PlanSlot) -> Void
-    var onAdjustSets: (PlanSlot, Int) -> Void
     var onMove: (IndexSet, Int) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -26,7 +25,7 @@ struct SessionExerciseListSheet: View {
                         } label: {
                             row(slot)
                         }
-                        setControls(slot)
+                        setDots(slot)
                     }
                     .buttonStyle(.plain)
                     .listRowBackground(slot.id == focusedSlotID ? Theme.voltFill : Theme.card)
@@ -86,38 +85,18 @@ struct SessionExerciseListSheet: View {
         .opacity(isSkipped && !complete ? 0.5 : 1)
     }
 
-    /// − and + around a dot per set.
-    private func setControls(_ slot: PlanSlot) -> some View {
+    /// A dot per set, filled once it is logged.
+    private func setDots(_ slot: PlanSlot) -> some View {
         let done = session.sets(for: slot).count
         let count = session.setCount(for: slot)
-        return HStack(spacing: 12) {
-            setButton("minus", "Remove set", slot: slot, change: -1)
-            HStack(spacing: 3) {
-                ForEach(0..<max(count, done), id: \.self) { index in
-                    Image(systemName: index < done ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(index < done ? Theme.volt : Color.secondary)
-                }
+        return HStack(spacing: 3) {
+            ForEach(0..<max(count, done), id: \.self) { index in
+                Image(systemName: index < done ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(index < done ? Theme.volt : Color.secondary)
             }
-            .font(.subheadline)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(done) of \(count) sets done")
-            setButton("plus", "Add set", slot: slot, change: 1)
         }
-    }
-
-    private func setButton(_ symbol: String, _ label: String, slot: PlanSlot, change: Int) -> some View {
-        let allowed = WorkoutLayout.allowedSets(done: session.sets(for: slot).count)
-        let enabled = allowed.contains(session.setCount(for: slot) + change)
-        return Button { onAdjustSets(slot, change) } label: {
-            Image(systemName: symbol)
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(Theme.volt)
-                .frame(width: 44, height: 36)
-                .background(Theme.volt.opacity(0.16), in: .capsule)
-                .contentShape(.rect)
-        }
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
-        .accessibilityLabel(label)
+        .font(.subheadline)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(done) of \(count) sets done")
     }
 }
