@@ -1,14 +1,21 @@
 import SwiftUI
 
-/// Watch copy of the iOS Theme (the watch target can't see the app's file). Fitness custom
-/// workout look: black canvas, volt green controls, yellow elapsed timer.
+/// Watch copy of the iOS Theme (the watch target can't see the app's file). The background stays
+/// black, as watch screens do; ice blue controls, apricot for rest.
 enum WatchTheme {
-    static let volt = Color(red: 0.73, green: 0.98, blue: 0.10)
-    static let timer = Color(red: 1.0, green: 0.90, blue: 0.13)
-    static let voltFill = volt.opacity(0.22)
-    static let raised = Color(white: 0.18)
-    static let heart = Color(red: 1.0, green: 0.18, blue: 0.33)
-    static let energy = Color(red: 0.98, green: 0.07, blue: 0.31)
+    static let accent = Color(red: 0.49, green: 0.72, blue: 1.0)
+    static let accentFill = accent.opacity(0.20)
+    static let onAccent = Color(red: 0.04, green: 0.08, blue: 0.15)
+    static let timer = Color(red: 1.0, green: 0.76, blue: 0.50)
+    static let violet = Color(red: 0.74, green: 0.67, blue: 1.0)
+    static let positive = Color(red: 0.45, green: 0.84, blue: 0.67)
+    static let caution = Color(red: 1.0, green: 0.58, blue: 0.45)
+    static let raised = Color(red: 0.15, green: 0.19, blue: 0.27)
+    static let heart = Color(red: 1.0, green: 0.52, blue: 0.62)
+    static let energy = caution
+
+    static let controlShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    static let smallShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 }
 
 enum ElapsedFormat {
@@ -46,7 +53,7 @@ extension View {
     }
 }
 
-/// Big yellow elapsed workout time. Drops the hundredths in always-on.
+/// Big elapsed workout time, apricot while paused. Drops the hundredths in always-on.
 struct ElapsedTimerText: View {
     var model: WatchSessionModel
     var size: CGFloat = 30
@@ -55,17 +62,17 @@ struct ElapsedTimerText: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: isLuminanceReduced ? 1 : 1.0 / 30, paused: model.isPaused)) { context in
             Text(ElapsedFormat.string(model.elapsed(at: context.date), hundredths: !isLuminanceReduced))
-                .font(.system(size: size, weight: .semibold, design: .rounded))
+                .font(.system(size: size, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(WatchTheme.timer.opacity(model.isPaused ? 0.5 : 1))
+                .foregroundStyle(model.isPaused ? WatchTheme.timer : .primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
     }
 }
 
-/// Top-left capsule: workout glyph and "2/4" (set of total).
-struct WorkoutCapsule: View {
+/// Top-left badge: workout glyph and "2/4" (set of total).
+struct WorkoutBadge: View {
     var text: String
     var paused: Bool
 
@@ -74,16 +81,16 @@ struct WorkoutCapsule: View {
             Image(systemName: paused ? "pause.fill" : "figure.strengthtraining.traditional")
                 .font(.system(size: 13, weight: .semibold))
                 .frame(width: 24, height: 24)
-                .background(WatchTheme.volt.opacity(0.25), in: .circle)
+                .background(WatchTheme.accent.opacity(0.25), in: WatchTheme.smallShape)
             if !text.isEmpty {
                 Text(text)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .font(.system(size: 15, weight: .semibold))
                     .monospacedDigit()
                     .padding(.trailing, 6)
             }
         }
-        .foregroundStyle(WatchTheme.volt)
+        .foregroundStyle(WatchTheme.accent)
         .padding(2)
-        .background(WatchTheme.volt.opacity(0.16), in: .capsule)
+        .background(WatchTheme.accent.opacity(0.16), in: .rect(cornerRadius: 10, style: .continuous))
     }
 }

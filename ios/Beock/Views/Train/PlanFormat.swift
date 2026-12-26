@@ -33,6 +33,19 @@ enum PlanFormat {
         session.endedAt.map { max(0, Int($0.timeIntervalSince(session.startedAt) / 60)) }
     }
 
+    /// False for sessions imported from the old note: it had no times, so they were all saved as
+    /// noon plus exactly one hour.
+    static func hasStartTime(_ session: WorkoutSession) -> Bool {
+        session.endedAt?.timeIntervalSince(session.startedAt) != 3600
+    }
+
+    /// "Sat, Dec 26 · 5:42 PM", or just the date when the start time isn't known.
+    static func when(_ session: WorkoutSession) -> String {
+        let date = session.startedAt.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        guard hasStartTime(session) else { return date }
+        return "\(date) · \(session.startedAt.formatted(date: .omitted, time: .shortened))"
+    }
+
     /// 9450 -> "9,450", 12_300 -> "12.3K"
     static func compact(_ value: Double) -> String {
         if value >= 10_000 {
@@ -42,7 +55,7 @@ enum PlanFormat {
     }
 }
 
-/// Small gray caption over a big rounded number, as in the Health cards.
+/// Small gray caption over a big number.
 struct TrainStat: View {
     var label: String
     var value: String
@@ -66,7 +79,7 @@ struct TrainStat: View {
 /// Tinted category label with a chevron: "Push >".
 struct TrainCardLabel: View {
     var title: String
-    var tint: Color = Theme.volt
+    var tint: Color = Theme.accent
     var chevron = true
 
     var body: some View {
@@ -81,27 +94,27 @@ struct TrainCardLabel: View {
     }
 }
 
-/// Volt capsule button, as on the Fitness workout screen.
-struct VoltCapsuleStyle: ButtonStyle {
+/// Solid accent button: the main action on a screen.
+struct AccentButtonStyle: ButtonStyle {
     var compact = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(compact ? .subheadline.weight(.semibold) : .headline)
-            .foregroundStyle(.black)
+            .foregroundStyle(Theme.onAccent)
             .padding(.horizontal, compact ? 14 : 20)
             .padding(.vertical, compact ? 7 : 14)
             .frame(maxWidth: compact ? nil : .infinity)
-            .background(Theme.volt, in: .capsule)
+            .background(Theme.accent, in: compact ? Theme.smallShape : Theme.controlShape)
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
-/// Small volt arrow shown next to a lift that is ready to go up.
+/// Small accent arrow shown next to a lift that is ready to go up.
 struct ReadyArrow: View {
     var body: some View {
         Image(systemName: "arrow.up.circle.fill")
-            .foregroundStyle(Theme.volt)
+            .foregroundStyle(Theme.accent)
             .accessibilityLabel("Ready to go up")
     }
 }

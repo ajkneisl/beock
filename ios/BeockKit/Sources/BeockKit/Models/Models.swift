@@ -93,6 +93,16 @@ public final class PlanDay {
         slots.filter(\.archived).sorted { $0.order < $1.order }
     }
 
+    /// Renames the day. False when the new name is blank or the same.
+    @discardableResult
+    public func rename(to newName: String) -> Bool {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != name else { return false }
+        name = trimmed
+        touch()
+        return true
+    }
+
     public func touch() {
         updatedAt = .now
         needsSync = true

@@ -2,7 +2,7 @@ import BeockKit
 import SwiftUI
 import WatchKit
 
-/// Fitness-style custom strength workout. Swipe between controls, the current set (or rest), and
+/// The strength workout. Swipe between controls, the current set (or rest), and
 /// heart rate. Tap a tile and turn the Crown to change it; Done (or double tap) logs the set.
 struct WatchSessionView: View {
     @Environment(WatchStore.self) private var store
@@ -31,13 +31,13 @@ struct WatchSessionView: View {
             .tabViewStyle(.page)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    WorkoutCapsule(text: capsuleText, paused: model.isPaused)
+                    WorkoutBadge(text: badgeText, paused: model.isPaused)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showList = true } label: {
                         Image(systemName: "line.3.horizontal")
                     }
-                    .foregroundStyle(WatchTheme.volt)
+                    .foregroundStyle(WatchTheme.accent)
                     .accessibilityLabel("Exercises")
                 }
             }
@@ -56,7 +56,7 @@ struct WatchSessionView: View {
         }
     }
 
-    private var capsuleText: String {
+    private var badgeText: String {
         guard let slot = model.focusedSlot, !model.isComplete else { return "" }
         return "\(model.nextSetNumber)/\(slot.sets)"
     }
@@ -150,7 +150,7 @@ private struct SetPage: View {
                 } label: {
                     Label("Done", systemImage: "checkmark")
                 }
-                .buttonStyle(VoltCapsuleButtonStyle())
+                .buttonStyle(AccentButtonStyle())
                 .doubleTapAction()
                 .padding(.top, 6)
 
@@ -167,7 +167,7 @@ private struct SetPage: View {
     }
 }
 
-/// "REPS / 6" tile in volt on dark green, like Fitness. Selected tiles get a volt outline.
+/// "REPS / 6" tile: white number on slate. Selected tiles turn blue with an accent outline.
 private struct ValueTile: View {
     var label: String
     var value: String
@@ -189,29 +189,29 @@ private struct ValueTile: View {
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 8, weight: .bold))
                     .frame(width: 14, height: 14)
-                    .background(WatchTheme.volt.opacity(selected ? 0.45 : 0.25), in: .circle)
+                    .background(WatchTheme.accent.opacity(selected ? 0.45 : 0.25), in: .rect(cornerRadius: 4))
             }
+            .foregroundStyle(WatchTheme.accent)
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(value)
-                    .font(.system(size: 24, weight: .semibold, design: .rounded))
+                    .font(.system(size: 24, weight: .semibold))
                     .monospacedDigit()
                 if let unit {
                     Text(unit)
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(WatchTheme.accent)
                 }
             }
             .lineLimit(1)
             .minimumScaleFactor(0.6)
         }
-        .foregroundStyle(WatchTheme.volt)
         .padding(.horizontal, 7)
         .padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(selected ? WatchTheme.volt.opacity(0.32) : WatchTheme.voltFill,
-                    in: .rect(cornerRadius: 12, style: .continuous))
+        .background(selected ? WatchTheme.accent.opacity(0.32) : WatchTheme.raised, in: WatchTheme.controlShape)
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(WatchTheme.volt, lineWidth: selected ? 2 : 0)
+            WatchTheme.controlShape
+                .strokeBorder(WatchTheme.accent, lineWidth: selected ? 2 : 0)
         }
         .contentShape(.rect)
         .animation(.easeOut(duration: 0.15), value: selected)
@@ -227,7 +227,7 @@ private struct SetCountRow: View {
         HStack(spacing: 6) {
             button("minus", "Remove set", change: -1)
             Text(slot.sets == 1 ? "1 set" : "\(slot.sets) sets")
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .font(.system(size: 15, weight: .semibold))
                 .monospacedDigit()
                 .lineLimit(1)
                 .frame(maxWidth: .infinity)
@@ -244,9 +244,9 @@ private struct SetCountRow: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(WatchTheme.volt)
+                .foregroundStyle(WatchTheme.accent)
                 .frame(width: 48, height: 36)
-                .background(WatchTheme.voltFill, in: .capsule)
+                .background(WatchTheme.accentFill, in: WatchTheme.controlShape)
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -265,7 +265,7 @@ private struct RestPage: View {
             VStack(alignment: .leading, spacing: 1) {
                 TimelineView(.periodic(from: .now, by: 0.25)) { context in
                     Text(Int(model.restRemaining(at: context.date).rounded(.up)).watchClock)
-                        .font(.system(size: 30, weight: .semibold, design: .rounded))
+                        .font(.system(size: 30, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(WatchTheme.timer)
                 }
@@ -280,7 +280,7 @@ private struct RestPage: View {
 
                 TimelineView(.periodic(from: .now, by: 0.25)) { context in
                     ProgressView(value: model.restProgress(at: context.date))
-                        .tint(WatchTheme.volt)
+                        .tint(WatchTheme.timer)
                 }
                 .padding(.vertical, 6)
 
@@ -289,9 +289,9 @@ private struct RestPage: View {
                         model.extendRest(by: 15)
                         WKInterfaceDevice.current().play(.click)
                     }
-                    .buttonStyle(TileCapsuleButtonStyle())
+                    .buttonStyle(QuietButtonStyle())
                     Button("Skip") { model.stopRest() }
-                        .buttonStyle(VoltCapsuleButtonStyle())
+                        .buttonStyle(AccentButtonStyle())
                         .doubleTapAction()
                 }
 
@@ -323,7 +323,7 @@ private struct CompletePage: View {
                 Button(action: onFinish) {
                     Label("Finish", systemImage: "checkmark")
                 }
-                .buttonStyle(VoltCapsuleButtonStyle())
+                .buttonStyle(AccentButtonStyle())
                 .doubleTapAction()
                 .padding(.top, 8)
 
@@ -368,7 +368,7 @@ private struct ControlsPage: View {
                 }
             }
             GridRow {
-                ControlButton(title: "Skip", systemImage: "forward.end.fill", tint: WatchTheme.volt) {
+                ControlButton(title: "Skip", systemImage: "forward.end.fill", tint: WatchTheme.accent) {
                     model.skipExercise()
                     onAction()
                 }
@@ -396,7 +396,7 @@ private struct ControlButton: View {
                 Image(systemName: systemImage)
                     .font(.system(size: 20, weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(tint.opacity(0.25), in: .rect(cornerRadius: 22, style: .continuous))
+                    .background(tint.opacity(0.25), in: WatchTheme.controlShape)
                     .foregroundStyle(tint)
                 Text(title)
                     .font(.system(size: 13))
@@ -418,7 +418,7 @@ private struct MetricsPage: View {
             Metric(value: workout.heartRate.map { "\(Int($0))" } ?? "--", unit: "BPM", tint: WatchTheme.heart,
                    systemImage: "heart.fill")
             Metric(value: "\(Int(workout.activeEnergy))", unit: "CAL", tint: WatchTheme.energy)
-            Metric(value: "\(model.logged.count)/\(model.totalSets)", unit: "SETS", tint: WatchTheme.volt)
+            Metric(value: "\(model.logged.count)/\(model.totalSets)", unit: "SETS", tint: WatchTheme.accent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -433,7 +433,7 @@ private struct Metric: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 3) {
             Text(value)
-                .font(.system(size: 32, weight: .semibold, design: .rounded))
+                .font(.system(size: 32, weight: .semibold))
                 .monospacedDigit()
             if let systemImage {
                 Image(systemName: systemImage)
@@ -441,7 +441,7 @@ private struct Metric: View {
                     .foregroundStyle(tint)
             }
             Text(unit)
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(tint)
         }
         .lineLimit(1)
@@ -451,29 +451,29 @@ private struct Metric: View {
 
 // MARK: Button styles
 
-/// Full-width volt capsule with black text: the one action on the screen.
-struct VoltCapsuleButtonStyle: ButtonStyle {
+/// Full-width solid accent button: the one action on the screen.
+struct AccentButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 17, weight: .semibold, design: .rounded))
-            .foregroundStyle(.black)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(WatchTheme.onAccent)
             .frame(maxWidth: .infinity, minHeight: 38)
-            .background(WatchTheme.volt.opacity(isEnabled ? 1 : 0.4), in: .capsule)
+            .background(WatchTheme.accent.opacity(isEnabled ? 1 : 0.4), in: WatchTheme.controlShape)
             .opacity(configuration.isPressed ? 0.75 : 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
     }
 }
 
-/// Secondary capsule on the dark-green tile fill.
-struct TileCapsuleButtonStyle: ButtonStyle {
+/// Secondary button on the tinted fill.
+struct QuietButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 17, weight: .semibold, design: .rounded))
-            .foregroundStyle(WatchTheme.volt)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(WatchTheme.accent)
             .frame(maxWidth: .infinity, minHeight: 38)
-            .background(WatchTheme.voltFill, in: .capsule)
+            .background(WatchTheme.accentFill, in: WatchTheme.controlShape)
             .opacity(configuration.isPressed ? 0.75 : 1)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
     }

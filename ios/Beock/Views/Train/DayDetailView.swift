@@ -2,17 +2,26 @@ import BeockKit
 import SwiftData
 import SwiftUI
 
-/// One training day: its exercises in order, with swap (archive + replace), reorder and rename.
+/// One training day: its name, its place in the week and calendar, and its exercises in order, with
+/// swap (archive + replace) and reorder.
 struct DayDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(AppState.self) private var appState
     @Environment(PhoneWatchBridge.self) private var watch
+    @Environment(CalendarService.self) private var calendar
 
-    @Bindable var day: PlanDay
+    var day: PlanDay
     @Query(filter: #Predicate<WorkoutSession> { $0.endedAt == nil }, sort: \WorkoutSession.startedAt, order: .reverse)
     private var activeSessions: [WorkoutSession]
 
     @State private var editorTarget: SlotEditorTarget?
+    @State private var name: String
+    @FocusState private var isEditingName: Bool
+
+    init(day: PlanDay) {
+        self.day = day
+        _name = State(initialValue: day.name)
+    }
 
     var body: some View {
         List {
@@ -35,16 +44,23 @@ struct DayDetailView: View {
                 Button(action: start) {
                     Label(activeSessions.isEmpty ? "Start" : "Resume", systemImage: "play.fill")
                 }
-                .buttonStyle(VoltCapsuleStyle())
+                .buttonStyle(AccentButtonStyle())
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             }
 
             Section("Name") {
-                TextField("Name", text: $day.name)
-                    .onChange(of: day.name) { day.touch() }
-                    .onSubmit(save)
+                TextField("Name", text: $name)
+                    .focused($isEditingName)
+                    .submitLabel(.done)
+                    .onSubmit(rename)
+                    .onChange(of: isEditingName) { if !isEditingName { rename() } }
+                    .onChange(of: day.name) { name = day.name }
             }
+            .listRowBackground(Theme.card)
+
+            DayCalendarSection(day: day)
+                .listRowBackground(Theme.card)
 
             Section {
                 ForEach(day.activeSlots) { slot in
@@ -61,7 +77,7 @@ struct DayDetailView: View {
                     }
                     .swipeActions(edge: .leading) {
                         Button("Swap", systemImage: "arrow.triangle.2.circlepath") { swap(slot) }
-                            .tint(.blue)
+                            .tint(Theme.accent)
                     }
                     .contextMenu {
                         Button("Swap", systemImage: "arrow.triangle.2.circlepath") { swap(slot) }
@@ -76,10 +92,11 @@ struct DayDetailView: View {
                 Button("Add Exercise", systemImage: "plus") {
                     editorTarget = .new(SlotTemplate(order: nextOrder))
                 }
-                .foregroundStyle(Theme.volt)
+                .foregroundStyle(Theme.accent)
             } header: {
                 Text("Exercises")
             }
+            .listRowBackground(Theme.card)
 
             if !day.archivedSlots.isEmpty {
                 Section("Archived") {
@@ -93,15 +110,18 @@ struct DayDetailView: View {
                             Spacer()
                             Button("Restore") { unarchive(slot) }
                                 .buttonStyle(.borderless)
-                                .foregroundStyle(Theme.volt)
+                                .foregroundStyle(Theme.accent)
                         }
                     }
                 }
+                .listRowBackground(Theme.card)
             }
         }
         .scrollContentBackground(.hidden)
-        .background(Color.black)
+        .background(Theme.canvas)
         .navigationTitle(day.name)
+        // Going back with the keyboard still up keeps the new name too.
+        .onDisappear(perform: rename)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { EditButton() }
         }
@@ -132,6 +152,16 @@ struct DayDetailView: View {
         } else {
             appState.start(day: day, context: context)
         }
+    }
+
+    private func rename() {
+        // The day can be deleted by a sync while this page is open.
+        guard day.modelContext != nil else { return }
+        if day.rename(to: name) {
+            calendar.updateTitle(for: day)
+            save()
+        }
+        name = day.name
     }
 
     private func save() {
@@ -191,8 +221,8 @@ private struct SlotRow: View {
                 Text(group)
                     .font(.caption.weight(.bold))
                     .frame(width: 22, height: 22)
-                    .background(.purple.opacity(0.2), in: .circle)
-                    .foregroundStyle(.purple)
+                    .background(Theme.violet.opacity(0.2), in: Theme.tagShape)
+                    .foregroundStyle(Theme.violet)
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(slot.displayName).font(.headline)
@@ -213,7 +243,7 @@ private struct SlotRow: View {
                         Text("Go up: \(from.weightString) → \(to.weightString) lb")
                     }
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.volt)
+                    .foregroundStyle(Theme.accent)
                 }
             }
             Spacer()

@@ -97,14 +97,17 @@ struct SlotEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
-                exerciseSection
-                targetSection
-                weightSection
-                exerciseSettingsSection
-                notesSection
+                Group {
+                    exerciseSection
+                    targetSection
+                    weightSection
+                    exerciseSettingsSection
+                    notesSection
+                }
+                .listRowBackground(Theme.card)
             }
             .scrollContentBackground(.hidden)
-            .background(Color.black)
+            .background(Theme.canvas)
             .navigationTitle(slot == nil ? "Add Exercise" : "Edit Exercise")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -148,7 +151,7 @@ struct SlotEditorView: View {
                 Button("Pick Existing") {
                     creatingExercise = false
                 }
-                .foregroundStyle(Theme.volt)
+                .foregroundStyle(Theme.accent)
             } else {
                 NavigationLink {
                     ExercisePickerView(selection: $exercise) { name in
@@ -165,7 +168,7 @@ struct SlotEditorView: View {
                     newExerciseName = ""
                     creatingExercise = true
                 }
-                .foregroundStyle(Theme.volt)
+                .foregroundStyle(Theme.accent)
             }
         } footer: {
             if let slot, !slot.logs.isEmpty {
@@ -206,17 +209,17 @@ struct SlotEditorView: View {
     private var weightSection: some View {
         Section("Weight") {
             Toggle("Target weight", isOn: $hasTargetWeight)
-                .tint(Theme.volt)
+                .tint(Theme.accent)
             if hasTargetWeight {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     TextField("0", value: $targetWeight, format: .number)
                         .keyboardType(.decimalPad)
-                        .font(.system(size: 34, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(Theme.volt)
+                        .font(.system(size: 34, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Theme.accent)
                         .fixedSize()
                     Text(unit.uppercased())
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Theme.volt)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
                     Spacer()
                     Stepper("Weight", value: Binding(
                         get: { targetWeight },
@@ -251,7 +254,7 @@ struct SlotEditorView: View {
                 ForEach(Muscle.allCases) { Text($0.label).tag($0) }
             }
             Toggle("Per side", isOn: $perSide)
-                .tint(Theme.volt)
+                .tint(Theme.accent)
         } header: {
             Text("Exercise")
         } footer: {
@@ -394,8 +397,9 @@ private struct ExercisePickerView: View {
                     dismiss()
                 } label: {
                     Label("Add “\(query)”", systemImage: "plus.circle.fill")
-                        .foregroundStyle(Theme.volt)
+                        .foregroundStyle(Theme.accent)
                 }
+                .listRowBackground(Theme.card)
             }
             ForEach(filtered) { exercise in
                 Button {
@@ -410,19 +414,22 @@ private struct ExercisePickerView: View {
                         }
                         Spacer()
                         if selection?.id == exercise.id {
-                            Image(systemName: "checkmark").foregroundStyle(Theme.volt)
+                            Image(systemName: "checkmark").foregroundStyle(Theme.accent)
                         }
                     }
                 }
+                .listRowBackground(Theme.card)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Theme.canvas)
         .searchable(text: $search, prompt: "Search")
         .navigationTitle("Exercise")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-/// Stepper label: small caption, big rounded value.
+/// Stepper label: small caption, big value.
 private struct EditorValue: View {
     var label: String
     var value: String

@@ -54,6 +54,60 @@ struct AnalyticsTests {
         #expect(weeks[1].doneCount == 2)
     }
 
+    /// Push Mon, Pull Wed, Legs Fri, with sessions logged on the given days of the week of Dec 14.
+    func thisWeek(now: String, done: [(day: String, on: String)] = []) -> WeekAdherence {
+        let days = [("Push", 2), ("Pull", 4), ("Legs", 6)].enumerated().map { index, day in
+            DayInfo(id: UUID(), name: day.0, order: index, weekday: day.1)
+        }
+        let sessions = done.map { item in
+            SessionInfo(id: UUID(), dayID: days.first { $0.name == item.day }?.id, startedAt: date(item.on), sets: [])
+        }
+        let snap = TrainingSnapshot(days: days, slots: [], sessions: sessions)
+        return Analytics.adherence(snap, weeks: 1, now: date(now), calendar: calendar)[0]
+    }
+
+    @Test func passedDayIsBehindUntilTheWeekEnds() {
+        // Thursday, only Pull done: Push is behind, and there are 4 days for 2 workouts.
+        let week = thisWeek(now: "2026-12-17", done: [("Pull", "2026-12-16")])
+        #expect(week.entries.map(\.status) == [.behind, .done, .upcoming])
+        #expect(week.skipped.isEmpty)
+        #expect(week.daysLeft == 4)
+        #expect(!week.isShortOnDays)
+
+        // Still behind on Sunday, the last day.
+        let sunday = thisWeek(now: "2026-12-20", done: [("Pull", "2026-12-16"), ("Legs", "2026-12-18")])
+        #expect(sunday.behind.map(\.dayName) == ["Push"])
+        #expect(sunday.daysLeft == 1)
+        #expect(!sunday.isShortOnDays)
+    }
+
+    @Test func weekIsShortWhenWorkoutsOutnumberDays() {
+        #expect(!thisWeek(now: "2026-12-18").isShortOnDays)
+        let saturday = thisWeek(now: "2026-12-19")
+        #expect(saturday.remaining.count == 3 && saturday.daysLeft == 2)
+        #expect(saturday.isShortOnDays)
+
+        // Training today uses the day up.
+        let trained = thisWeek(now: "2026-12-20", done: [("Push", "2026-12-20"), ("Pull", "2026-12-16")])
+        #expect(trained.remaining.count == 1 && trained.daysLeft == 0)
+        #expect(trained.isShortOnDays)
+
+        let complete = thisWeek(now: "2026-12-20", done: [("Push", "2026-12-14"), ("Pull", "2026-12-16"), ("Legs", "2026-12-20")])
+        #expect(!complete.isShortOnDays)
+        #expect(complete.next(on: date("2026-12-20"), calendar: calendar) == nil)
+    }
+
+    @Test func nextIsTodayThenBehindThenSoonest() {
+        func next(_ now: String, _ done: [(day: String, on: String)] = []) -> String? {
+            thisWeek(now: now, done: done).next(on: date(now), calendar: calendar)?.dayName
+        }
+        #expect(next("2026-12-16") == "Pull")
+        #expect(next("2026-12-17") == "Push")
+        #expect(next("2026-12-15", [("Push", "2026-12-14")]) == "Pull")
+        // Legs was done early, so Friday goes to the one that's behind.
+        #expect(next("2026-12-18", [("Push", "2026-12-14"), ("Legs", "2026-12-15")]) == "Pull")
+    }
+
     @Test func adherenceStartsAtAccountWeek() {
         var (snap, _, _, legs) = snapshot()
         // Joined on Wed Dec 9: only that week and this one are scored, not the 6 before.
@@ -96,6 +150,7 @@ struct AnalyticsTests {
         let (snap, _, _, _) = snapshot()
         let text = ReviewPrompt.userMessage(snapshot: snap, health: [.restingHeartRate: ["2026-12-14": 58]], now: date("2026-12-15"), calendar: calendar)
         #expect(text.contains("Legs=skipped"))
+        #expect(text.contains("(this week, 6 days left): Push=upcoming"))
         #expect(text.contains("Ready to increase weight"))
         #expect(text.contains("Resting Heart Rate"))
     }

@@ -20,7 +20,7 @@ struct EffortView: View {
                 step("minus") { crown = max(1, crown.rounded() - 1) }
                 VStack(spacing: 0) {
                     Text("\(score)")
-                        .font(.system(size: 44, weight: .bold, design: .rounded))
+                        .font(.system(size: 44, weight: .bold))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                     Text(WorkoutEffort.label(score))
@@ -41,7 +41,7 @@ struct EffortView: View {
                 WKInterfaceDevice.current().play(.success)
                 onDone(score)
             }
-            .buttonStyle(VoltCapsuleButtonStyle())
+            .buttonStyle(AccentButtonStyle())
             .doubleTapAction()
             Button("Skip") { onDone(nil) }
                 .font(.system(size: 15))
@@ -53,9 +53,9 @@ struct EffortView: View {
 
     private var tint: Color {
         switch score {
-        case ...3: .green
-        case 4...6: WatchTheme.volt
-        case 7...8: .orange
+        case ...3: WatchTheme.positive
+        case 4...6: WatchTheme.accent
+        case 7...8: WatchTheme.caution
         default: .red
         }
     }
@@ -65,8 +65,8 @@ struct EffortView: View {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .bold))
                 .frame(width: 34, height: 34)
-                .background(WatchTheme.voltFill, in: .circle)
-                .foregroundStyle(WatchTheme.volt)
+                .background(WatchTheme.accentFill, in: WatchTheme.controlShape)
+                .foregroundStyle(WatchTheme.accent)
         }
         .buttonStyle(.plain)
     }

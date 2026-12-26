@@ -33,7 +33,7 @@ final class CalendarService {
 
             let event = existing ?? EKEvent(eventStore: store)
             if existing == nil { event.calendar = store.defaultCalendarForNewEvents }
-            event.title = "\(day.name) workout"
+            event.title = Self.title(for: day)
             event.startDate = start
             event.endDate = start.addingTimeInterval(TimeInterval(Self.workoutMinutes * 60))
             event.url = URL(string: "beock://start?day=\(day.id.uuidString)")
@@ -50,9 +50,34 @@ final class CalendarService {
         do { try store.commit() } catch { lastError = error.localizedDescription }
     }
 
+    /// Whether the day's event is still in the calendar (it may have been deleted there).
+    func hasEvent(for day: PlanDay) -> Bool {
+        event(for: day) != nil
+    }
+
+    /// Put a renamed day's new name on its event, leaving the rest of the event alone.
+    func updateTitle(for day: PlanDay) {
+        guard let event = event(for: day) else { return }
+        event.title = Self.title(for: day)
+        do {
+            try store.save(event, span: .futureEvents, commit: true)
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    private func event(for day: PlanDay) -> EKEvent? {
+        guard hasAccess, let id = day.calendarEventID else { return nil }
+        return store.event(withIdentifier: id)
+    }
+
+    private static func title(for day: PlanDay) -> String {
+        "\(day.name) workout"
+    }
+
     /// Remove a day's recurring event (call before deleting the day).
     func removeEvent(for day: PlanDay) {
-        guard hasAccess, let id = day.calendarEventID, let event = store.event(withIdentifier: id) else { return }
+        guard let event = event(for: day) else { return }
         do {
             try store.remove(event, span: .futureEvents, commit: true)
         } catch {

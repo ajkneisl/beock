@@ -2,7 +2,8 @@ import BeockKit
 import Foundation
 import FoundationModels
 
-/// On-device review with Apple's Foundation Models: free and private, smaller context window.
+/// On-device review with Apple's Foundation Models: free and private, but too small to judge a
+/// training log. `ReviewPrompt.suggestion` decides what to change; the model words the rest.
 struct AppleReviewProvider {
     enum AppleError: LocalizedError {
         case unavailable(String)
@@ -21,63 +22,22 @@ struct AppleReviewProvider {
         }
     }
 
-    func review(system: String, user: String) async throws -> ReviewDraft {
+    func review(snapshot: TrainingSnapshot) async throws -> ReviewDraft {
         if let reason = Self.availabilityDescription { throw AppleError.unavailable(reason) }
-        let session = LanguageModelSession(instructions: system)
-        let response = try await session.respond(to: user, generating: GeneratedReview.self)
-        let review = response.content
-        let suggestion = review.suggestion
-        return ReviewDraft(
-            headline: review.headline,
-            summary: review.summary,
-            suggestion: .init(
-                kind: suggestion.kind.kind, exercise: suggestion.exercise, day: suggestion.day,
-                value: suggestion.value, valueMax: suggestion.valueMax, weekday: suggestion.weekday,
-                reason: suggestion.reason
-            )
+        let message = ReviewPrompt.compactMessage(snapshot: snapshot)
+        let session = LanguageModelSession(instructions: ReviewPrompt.compactSystem)
+        let review = try await session.respond(to: message, generating: GeneratedReview.self).content
+        return ReviewPrompt.checked(
+            ReviewDraft(headline: review.headline, summary: review.summary, suggestion: ReviewPrompt.suggestion(snapshot)),
+            against: message, snapshot: snapshot
         )
     }
 }
 
 @Generable
 struct GeneratedReview {
-    @Guide(description: "6 words max, Title Case, no period")
+    @Guide(description: "6 words max, no period")
     var headline: String
-    @Guide(description: "One sentence, 20 words max, on how training is going lately")
+    @Guide(description: "One sentence, 20 words max")
     var summary: String
-    @Guide(description: "The single most useful change for next week")
-    var suggestion: GeneratedSuggestion
-}
-
-@Generable
-enum GeneratedKind {
-    case weight, sets, reps, schedule, start
-
-    var kind: ReviewDraft.Kind {
-        switch self {
-        case .weight: .weight
-        case .sets: .sets
-        case .reps: .reps
-        case .schedule: .schedule
-        case .start: .start
-        }
-    }
-}
-
-@Generable
-struct GeneratedSuggestion {
-    @Guide(description: "What to change")
-    var kind: GeneratedKind
-    @Guide(description: "Exact exercise name for weight, sets and reps, else empty")
-    var exercise: String
-    @Guide(description: "Exact plan day name")
-    var day: String
-    @Guide(description: "weight: new lb. sets: new set count. reps: new bottom of the range. Else 0")
-    var value: Double
-    @Guide(description: "reps: new top of the range. Else 0")
-    var valueMax: Double
-    @Guide(description: "schedule: the new weekday, like Thursday. Else empty")
-    var weekday: String
-    @Guide(description: "12 words max, with a number, like \"Hit all reps 2 weeks running\"")
-    var reason: String
 }

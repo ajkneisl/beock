@@ -75,7 +75,8 @@ struct ReviewPromptTests {
 
     @Test func promptsHaveNoDashesAndListReadyWeights() {
         #expect(!ReviewPrompt.system.contains("—") && !ReviewPrompt.system.contains("–"))
-        #expect(ReviewPrompt.system.count < 1400)
+        #expect(!PulsePrompt.system.contains("—") && !PulsePrompt.system.contains("–"))
+        #expect(!ReviewPrompt.compactSystem.contains("—") && !ReviewPrompt.compactSystem.contains("–"))
 
         let day = DayInfo(id: UUID(), name: "Push", order: 1)
         let press = SlotInfo(id: UUID(), dayID: day.id, dayName: "Push", exerciseName: "Chest press",

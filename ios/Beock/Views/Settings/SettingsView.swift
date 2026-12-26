@@ -33,13 +33,18 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                accountSection
-                connectionsSection
-                claudeSection
-                aiSection(settings: settings)
-                advancedSection(settings: settings)
-                signOutSection
+                Group {
+                    accountSection
+                    connectionsSection
+                    claudeSection
+                    aiSection(settings: settings)
+                    advancedSection(settings: settings)
+                    signOutSection
+                }
+                .listRowBackground(Theme.card)
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.canvas)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -258,7 +263,7 @@ struct SettingsView: View {
             Image(systemName: "checkmark.circle.fill")
             Text("Connected")
         }
-        .foregroundStyle(.green)
+        .foregroundStyle(Theme.positive)
         .accessibilityElement(children: .combine)
     }
 
@@ -266,7 +271,7 @@ struct SettingsView: View {
 
     private func aiSection(settings: AppSettings) -> some View {
         @Bindable var settings = settings
-        return Section("Review") {
+        return Section {
             Picker("AI", selection: $settings.aiProvider) {
                 ForEach(AIProvider.allCases) { Text($0.label).tag($0) }
             }
@@ -277,8 +282,14 @@ struct SettingsView: View {
                     .autocorrectionDisabled()
             case .apple:
                 if AppleReviewProvider.availabilityDescription != nil {
-                    Text("Not available on this device").font(.footnote).foregroundStyle(.orange)
+                    Text("Not available on this device").font(.footnote).foregroundStyle(Theme.caution)
                 }
+            }
+        } header: {
+            Text("Review")
+        } footer: {
+            if settings.aiProvider == .claude {
+                Text("Also writes the line at the top of Summary, whenever your training changes.")
             }
         }
     }

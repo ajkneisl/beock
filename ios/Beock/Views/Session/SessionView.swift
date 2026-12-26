@@ -2,7 +2,7 @@ import BeockKit
 import SwiftData
 import SwiftUI
 
-/// Live workout logging, laid out like a Fitness custom strength workout: one exercise at a time
+/// Live workout logging: one exercise at a time
 /// filling the screen (set chips, tall rep and weight tiles), and a floating bar with pause, the
 /// elapsed clock and the next button.
 struct SessionView: View {
@@ -68,7 +68,7 @@ struct SessionView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Theme.canvas.ignoresSafeArea()
             if let summary {
                 SessionSummaryView(
                     summary: summary,
@@ -159,9 +159,9 @@ struct SessionView: View {
             } label: {
                 Image(systemName: "figure.strengthtraining.traditional")
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(Theme.volt)
+                    .foregroundStyle(Theme.accent)
                     .frame(width: 50, height: 50)
-                    .background(Theme.voltFill, in: .circle)
+                    .background(Theme.accentFill, in: Theme.controlShape)
             }
 
             Spacer(minLength: 0)
@@ -172,7 +172,7 @@ struct SessionView: View {
             }
             .padding(.horizontal, 18)
             .frame(height: 50)
-            .background(Theme.raised, in: .capsule)
+            .background(Theme.raised, in: Theme.controlShape)
 
             Spacer(minLength: 0)
 
@@ -181,7 +181,7 @@ struct SessionView: View {
                     .font(.headline)
                     .foregroundStyle(.red)
                     .frame(width: 64, height: 50)
-                    .background(Theme.raised, in: .capsule)
+                    .background(Theme.raised, in: Theme.controlShape)
             }
             .disabled(session.sets.isEmpty)
             .opacity(session.sets.isEmpty ? 0.4 : 1)
@@ -193,11 +193,11 @@ struct SessionView: View {
     private func stat(_ value: String, _ unit: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 3) {
             Text(value)
-                .font(.system(size: 24, weight: .semibold, design: .rounded))
+                .font(.system(size: 24, weight: .semibold))
                 .monospacedDigit()
             Text(unit.uppercased())
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(Theme.volt)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.accent)
         }
     }
 
@@ -247,32 +247,33 @@ struct SessionView: View {
                     .font(.title2.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(width: 64, height: 64)
-                    .background(Theme.raised, in: .circle)
+                    .background(Theme.raised, in: Theme.controlShape)
             }
             .accessibilityLabel(restTimer.isWorkoutPaused ? "Resume" : "Pause")
 
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: restTimer.isWorkoutPaused)) { context in
                 Text(ElapsedFormat.string(restTimer.workoutElapsed(since: session.startedAt, at: context.date)))
-                    .font(.system(size: 40, weight: .semibold, design: .rounded))
+                    .font(.system(size: 40, weight: .semibold))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .foregroundStyle(restTimer.isWorkoutPaused ? Theme.timer.opacity(0.45) : Theme.timer)
+                    .foregroundStyle(restTimer.isWorkoutPaused ? Theme.timer : .primary)
                     .frame(maxWidth: .infinity)
             }
 
             Button(action: advance) {
                 Image(systemName: readyToFinish ? "flag.checkered" : "arrow.right")
                     .font(.title.weight(.bold))
-                    .foregroundStyle(Theme.volt)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(width: 64, height: 64)
-                    .background(Theme.voltFill, in: .circle)
+                    .background(Theme.accent, in: Theme.controlShape)
             }
             .accessibilityLabel(readyToFinish ? "Finish" : isResting ? "Skip rest" : "Log set")
             .disabled(focusedSlot == nil && !isResting)
         }
         .padding(8)
-        .background(Theme.card, in: .capsule)
+        .background(Theme.card, in: .rect(cornerRadius: 22, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.hairline) }
         .padding(.horizontal, 12)
         .padding(.bottom, 4)
     }
@@ -551,19 +552,19 @@ private struct SessionExercisePanel: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(slot.displayName)
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .font(.system(size: 34, weight: .bold))
                         .lineLimit(2)
                         .minimumScaleFactor(0.6)
                     HStack(spacing: 8) {
                         if let exercise = slot.exercise {
                             Text(SessionEquipment.name(exercise.equipment))
-                                .foregroundStyle(Theme.volt)
+                                .foregroundStyle(Theme.accent)
                         }
                         if let group = slot.supersetGroup {
-                            SessionTag(text: "SS \(group)", tint: .purple)
+                            SessionTag(text: "SS \(group)", tint: Theme.violet)
                         }
                         if case let .increase(from, to) = advice.kind, done.isEmpty {
-                            SessionTag(text: "+\((to - from).weightString) lb", tint: Theme.volt, symbol: "arrow.up")
+                            SessionTag(text: "+\((to - from).weightString) lb", tint: Theme.accent, symbol: "arrow.up")
                         }
                         if isSkipped {
                             SessionTag(text: "Skipped", tint: .secondary)
@@ -577,7 +578,7 @@ private struct SessionExercisePanel: View {
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(width: 50, height: 50)
-                        .background(Theme.raised, in: .circle)
+                        .background(Theme.raised, in: Theme.controlShape)
                 }
                 .accessibilityLabel("Exercises")
             }
@@ -619,7 +620,7 @@ private struct SessionExercisePanel: View {
     }
 }
 
-/// One chip per set: logged sets in solid volt (tap to edit), the current set outlined, the
+/// One chip per set: logged sets in solid accent (tap to edit), the current set outlined, the
 /// rest dim with their planned weight. − and + at the ends remove or add a set, for this workout only.
 private struct SessionSetStrip: View {
     var planned: Int
@@ -636,16 +637,16 @@ private struct SessionSetStrip: View {
                     let set = done[index]
                     Button { onEdit(set) } label: {
                         chip(top: set.weight.weightString, bottom: "×\(set.reps.map(String.init) ?? "-")")
-                            .foregroundStyle(.black)
-                            .background(Theme.volt, in: shape)
+                            .foregroundStyle(Theme.onAccent)
+                            .background(Theme.accent, in: shape)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Set \(index + 1), edit")
                 } else if index == done.count {
                     chip(top: "SET \(index + 1)", bottom: "now")
-                        .foregroundStyle(Theme.volt)
-                        .background(Theme.voltFill, in: shape)
-                        .overlay { shape.strokeBorder(Theme.volt, lineWidth: 2) }
+                        .foregroundStyle(Theme.accent)
+                        .background(Theme.accentFill, in: shape)
+                        .overlay { shape.strokeBorder(Theme.accent, lineWidth: 2) }
                 } else {
                     chip(top: "SET \(index + 1)", bottom: target(index).map { $0.weightString } ?? "–")
                         .foregroundStyle(.secondary)
@@ -663,7 +664,7 @@ private struct SessionSetStrip: View {
         return Button { onAdjust(change) } label: {
             Image(systemName: symbol)
                 .font(.headline.weight(.bold))
-                .foregroundStyle(Theme.volt)
+                .foregroundStyle(Theme.accent)
                 .frame(width: 40)
                 .frame(maxHeight: .infinity)
                 .contentShape(.rect)
@@ -674,7 +675,7 @@ private struct SessionSetStrip: View {
         .accessibilityLabel(label)
     }
 
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 16, style: .continuous) }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 10, style: .continuous) }
 
     private func target(_ index: Int) -> Double? {
         guard !targets.isEmpty else { return nil }
@@ -683,8 +684,8 @@ private struct SessionSetStrip: View {
 
     private func chip(top: String, bottom: String) -> some View {
         VStack(spacing: 0) {
-            Text(top).font(.system(size: 17, weight: .bold, design: .rounded))
-            Text(bottom).font(.system(size: 13, weight: .semibold, design: .rounded))
+            Text(top).font(.system(size: 17, weight: .bold))
+            Text(bottom).font(.system(size: 13, weight: .semibold))
         }
         .monospacedDigit()
         .lineLimit(1)
@@ -711,15 +712,16 @@ private struct SessionValueTile: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(label)
                         .font(.caption.weight(.bold))
-                        .opacity(0.8)
+                        .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(value)
-                            .font(.system(size: 104, weight: .semibold, design: .rounded))
+                            .font(.system(size: 104, weight: .semibold))
                             .monospacedDigit()
                             .minimumScaleFactor(0.35)
                         Text(unit.uppercased())
-                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(Theme.accent)
                     }
                     .lineLimit(1)
                     Spacer(minLength: 0)
@@ -741,11 +743,10 @@ private struct SessionValueTile: View {
             .frame(width: 72)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Theme.volt)
-        .padding(14)
+        .padding(12)
         .padding(.leading, 6)
         .frame(minHeight: 130, maxHeight: .infinity)
-        .background(Theme.voltFill, in: .rect(cornerRadius: 30, style: .continuous))
+        .cardBackground()
         .sensoryFeedback(.selection, trigger: value)
     }
 
@@ -753,8 +754,9 @@ private struct SessionValueTile: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.title2.weight(.bold))
+                .foregroundStyle(Theme.accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Theme.volt.opacity(0.16), in: .rect(cornerRadius: 20, style: .continuous))
+                .background(Theme.accentFill, in: .rect(cornerRadius: 10, style: .continuous))
                 .contentShape(.rect)
         }
         .buttonRepeatBehavior(.enabled)
@@ -764,7 +766,7 @@ private struct SessionValueTile: View {
 
 // MARK: - Rest
 
-/// Rest filling the screen: a countdown ring, what's next, and +15s / Skip.
+/// Rest filling the screen: a dial of ticks counting down, what's next, and +15s / Skip.
 private struct SessionRestPanel: View {
     var nextSlot: PlanSlot?
     var session: WorkoutSession
@@ -774,11 +776,13 @@ private struct SessionRestPanel: View {
     var onSkip: () -> Void
     @Environment(RestTimer.self) private var restTimer
 
+    private static let ticks = StrokeStyle(lineWidth: 18, dash: [3, 6])
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Text("Recovery")
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .font(.system(size: 34, weight: .bold))
                 Spacer()
                 if restTimer.isWorkoutPaused {
                     SessionTag(text: "Paused", tint: Theme.timer, symbol: "pause.fill")
@@ -788,14 +792,14 @@ private struct SessionRestPanel: View {
             TimelineView(.periodic(from: .now, by: 0.1)) { context in
                 ZStack {
                     Circle()
-                        .stroke(Theme.raised, lineWidth: 18)
+                        .stroke(Theme.raised, style: Self.ticks)
                     Circle()
                         .trim(from: 0, to: 1 - progress(at: context.date))
-                        .stroke(Theme.timer, style: StrokeStyle(lineWidth: 18, lineCap: .round))
+                        .stroke(Theme.timer, style: Self.ticks)
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: 2) {
                         Text(restTimer.remaining(at: context.date).clockString)
-                            .font(.system(size: 88, weight: .semibold, design: .rounded))
+                            .font(.system(size: 88, weight: .semibold))
                             .monospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.4)
@@ -822,14 +826,14 @@ private struct SessionRestPanel: View {
                 if let nextSlot {
                     Text(nextDetail(nextSlot))
                         .font(.headline)
-                        .foregroundStyle(Theme.volt)
+                        .foregroundStyle(Theme.accent)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            .background(Theme.card, in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
+            .cardBackground()
 
             HStack(spacing: 12) {
                 restButton("+15s", action: onExtend)
@@ -860,11 +864,11 @@ private struct SessionRestPanel: View {
     private func restButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 24, weight: .semibold, design: .rounded))
-                .foregroundStyle(Theme.volt)
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(Theme.accent)
                 .frame(maxWidth: .infinity)
                 .frame(height: 64)
-                .background(Theme.voltFill, in: .rect(cornerRadius: 24, style: .continuous))
+                .background(Theme.accentFill, in: Theme.controlShape)
         }
         .buttonStyle(.plain)
     }
@@ -891,7 +895,7 @@ private struct SessionSetLogPage: View {
                             .font(.headline)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, minHeight: 64)
-                            .background(Theme.card, in: .rect(cornerRadius: 18, style: .continuous))
+                            .cardBackground()
                     }
                     ForEach(done) { set in
                         Button { onEdit(set) } label: {
@@ -906,11 +910,11 @@ private struct SessionSetLogPage: View {
                                 Spacer()
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.title3)
-                                    .foregroundStyle(Theme.volt)
+                                    .foregroundStyle(Theme.accent)
                             }
                             .padding(.horizontal, 16)
                             .frame(minHeight: 60)
-                            .background(Theme.card, in: .rect(cornerRadius: 18, style: .continuous))
+                            .cardBackground()
                         }
                         .buttonStyle(.plain)
                     }
@@ -951,7 +955,7 @@ struct SessionTag: View {
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
         .foregroundStyle(tint)
-        .background(tint.opacity(0.18), in: .capsule)
+        .background(tint.opacity(0.18), in: Theme.tagShape)
     }
 }
 
@@ -1010,6 +1014,7 @@ struct EditSetSheet: View {
                         LabeledContent("Reps", value: "\(reps)")
                     }
                 }
+                .listRowBackground(Theme.card)
                 Section {
                     Button("Delete Set", role: .destructive) {
                         context.deleteAndRenumber(set)
@@ -1017,7 +1022,10 @@ struct EditSetSheet: View {
                         dismiss()
                     }
                 }
+                .listRowBackground(Theme.card)
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.canvas)
             .navigationTitle("Set \(set.setNumber)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

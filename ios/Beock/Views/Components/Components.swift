@@ -2,7 +2,7 @@ import BeockKit
 import Charts
 import SwiftUI
 
-// Health-app style building blocks: rounded cards with a tinted category header.
+// Building blocks: cards with a tinted category header, progress bars and sparklines.
 
 struct CardHeader: View {
     var title: String
@@ -33,11 +33,11 @@ struct Card<Content: View>: View {
         VStack(alignment: .leading, spacing: 12) { content }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: Theme.cardRadius, style: .continuous))
+            .cardBackground()
     }
 }
 
-/// Health-style category label: small tinted title with a chevron ("Heart >").
+/// Category label: small tinted title with a chevron ("Heart >").
 struct CardLabel: View {
     var title: String
     var systemImage: String?
@@ -66,37 +66,20 @@ struct CardLabel: View {
     }
 }
 
-/// Activity-style progress ring. Progress above 1 keeps the ring full.
-struct ProgressRing: View {
+/// Flat progress bar. Progress above 1 keeps the bar full.
+struct ProgressBar: View {
     var progress: Double
     var tint: Color
-    var lineWidth: CGFloat = 12
 
     var body: some View {
-        ZStack {
-            Circle().stroke(tint.opacity(0.22), lineWidth: lineWidth)
-            Circle()
-                .trim(from: 0, to: max(0.001, min(progress, 1)))
-                .stroke(tint, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-        }
-        .padding(lineWidth / 2)
-    }
-}
-
-/// Up to three concentric rings, outermost first.
-struct RingStack: View {
-    var rings: [(progress: Double, tint: Color)]
-    var lineWidth: CGFloat = 13
-    var gap: CGFloat = 2
-
-    var body: some View {
-        ZStack {
-            ForEach(Array(rings.enumerated()), id: \.offset) { index, ring in
-                ProgressRing(progress: ring.progress, tint: ring.tint, lineWidth: lineWidth)
-                    .padding(CGFloat(index) * (lineWidth + gap))
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(tint.opacity(0.18))
+                Rectangle().fill(tint).frame(width: proxy.size.width * max(0, min(progress, 1)))
             }
         }
+        .frame(height: 8)
+        .clipShape(.rect(cornerRadius: 3, style: .continuous))
     }
 }
 
@@ -132,12 +115,12 @@ struct Sparkline: View {
 extension HealthMetric {
     var tint: Color {
         switch self {
-        case .bodyMass: .purple
-        case .restingHeartRate: .red
-        case .heartRateVariability: .pink
-        case .steps: .orange
-        case .activeEnergy: Color(red: 1, green: 0.36, blue: 0.22)
-        case .vo2Max: .mint
+        case .bodyMass: Theme.violet
+        case .restingHeartRate: Theme.rose
+        case .heartRateVariability: Theme.rose
+        case .steps: Theme.timer
+        case .activeEnergy: Theme.caution
+        case .vo2Max: Theme.positive
         }
     }
 
@@ -153,10 +136,10 @@ extension HealthMetric {
 extension MovementCategory {
     var tint: Color {
         switch self {
-        case .push: .orange
-        case .pull: .blue
-        case .legs: .green
-        case .core: .purple
+        case .push: Theme.timer
+        case .pull: Theme.accent
+        case .legs: Theme.positive
+        case .core: Theme.violet
         }
     }
 }
@@ -164,8 +147,9 @@ extension MovementCategory {
 extension DayStatus {
     var tint: Color {
         switch self {
-        case .done: .green
-        case .skipped: .red
+        case .done: Theme.positive
+        case .skipped: Theme.rose
+        case .behind: Theme.timer
         case .upcoming: .secondary
         }
     }
@@ -174,7 +158,17 @@ extension DayStatus {
         switch self {
         case .done: "checkmark.circle.fill"
         case .skipped: "xmark.circle.fill"
+        case .behind: "exclamationmark.circle"
         case .upcoming: "circle.dashed"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .done: "Done"
+        case .skipped: "Missed"
+        case .behind: "Behind"
+        case .upcoming: "To Do"
         }
     }
 }

@@ -11,9 +11,10 @@ struct BeockWidgetsBundle: WidgetBundle {
 
 // Same values as the app's Theme (the extension can't see that file).
 private enum Palette {
-    static let volt = Color(red: 0.73, green: 0.98, blue: 0.10)
-    static let timer = Color(red: 1.0, green: 0.90, blue: 0.13)
-    static let voltFill = volt.opacity(0.22)
+    static let accent = Color(red: 0.49, green: 0.72, blue: 1.0)
+    static let accentFill = accent.opacity(0.16)
+    static let timer = Color(red: 1.0, green: 0.76, blue: 0.50)
+    static let canvas = Color(red: 0.04, green: 0.06, blue: 0.10)
 }
 
 private let sessionURL = URL(string: "beock://session")
@@ -22,8 +23,8 @@ struct WorkoutLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WorkoutActivityAttributes.self) { context in
             LockScreenView(context: context)
-                .activityBackgroundTint(.black)
-                .activitySystemActionForegroundColor(Palette.volt)
+                .activityBackgroundTint(Palette.canvas)
+                .activitySystemActionForegroundColor(Palette.accent)
                 .widgetURL(sessionURL)
         } dynamicIsland: { context in
             let state = context.state
@@ -33,7 +34,7 @@ struct WorkoutLiveActivity: Widget {
                     VStack(alignment: .leading, spacing: 0) {
                         TimerLabel(state: state, stale: stale)
                         TimerText(state: state, stale: stale)
-                            .font(.system(size: 30, weight: .semibold, design: .rounded))
+                            .font(.system(size: 30, weight: .semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.6)
                     }
@@ -68,27 +69,27 @@ struct WorkoutLiveActivity: Widget {
                     Image(systemName: state.showsRest(stale: stale) ? "timer" : "figure.strengthtraining.traditional")
                         .font(.system(size: 13, weight: .semibold))
                     Text(state.finished ? "✓" : "\(state.setsLeft)")
-                        .font(.system(.body, design: .rounded).weight(.semibold))
+                        .font(.body.weight(.semibold))
                         .monospacedDigit()
                 }
-                .foregroundStyle(Palette.volt)
+                .foregroundStyle(Palette.accent)
             } compactTrailing: {
                 TimerText(state: state, stale: stale)
-                    .font(.system(.body, design: .rounded).weight(.semibold))
+                    .font(.body.weight(.semibold))
                     .frame(maxWidth: 56)
             } minimal: {
                 if state.showsRest(stale: stale) {
                     TimerText(state: state, stale: false)
-                        .font(.system(.caption, design: .rounded).weight(.semibold))
+                        .font(.caption.weight(.semibold))
                 } else {
                     Text(state.finished ? "✓" : "\(state.setsLeft)")
-                        .font(.system(.body, design: .rounded).weight(.bold))
+                        .font(.body.weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(Palette.volt)
+                        .foregroundStyle(Palette.accent)
                 }
             }
             .widgetURL(sessionURL)
-            .keylineTint(Palette.volt)
+            .keylineTint(Palette.accent)
         }
     }
 
@@ -123,7 +124,7 @@ private struct LockScreenView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     TimerLabel(state: state, stale: context.isStale)
                     TimerText(state: state, stale: context.isStale)
-                        .font(.system(size: 44, weight: .semibold, design: .rounded))
+                        .font(.system(size: 44, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
@@ -179,9 +180,9 @@ private struct WorkoutGlyph: View {
     var body: some View {
         Image(systemName: "figure.strengthtraining.traditional")
             .font(.system(size: size * 0.52, weight: .semibold))
-            .foregroundStyle(Palette.volt)
+            .foregroundStyle(Palette.accent)
             .frame(width: size, height: size)
-            .background(Palette.voltFill, in: .circle)
+            .background(Palette.accentFill, in: .rect(cornerRadius: 10, style: .continuous))
     }
 }
 
@@ -192,7 +193,7 @@ private struct TimerLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 11, weight: .bold, design: .rounded))
+            .font(.system(size: 11, weight: .bold))
             .foregroundStyle(.secondary)
     }
 
@@ -212,18 +213,18 @@ private struct SetsLeft: View {
     var body: some View {
         VStack(alignment: alignment, spacing: 0) {
             Text(state.finished ? "SETS" : state.setsLeft == 1 ? "SET LEFT" : "SETS LEFT")
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(.secondary)
             Text("\(state.finished ? state.setsDone : state.setsLeft)")
-                .font(.system(size: size, weight: .semibold, design: .rounded))
+                .font(.system(size: size, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(Palette.volt)
+                .foregroundStyle(Palette.accent)
                 .lineLimit(1)
         }
     }
 }
 
-/// Rest countdown while resting, otherwise active workout time. Both freeze while paused.
+/// Rest countdown in apricot while resting, otherwise active workout time in white. Both freeze while paused.
 private struct TimerText: View {
     let state: WorkoutActivityAttributes.ContentState
     let stale: Bool
@@ -240,7 +241,13 @@ private struct TimerText: View {
             }
         }
         .monospacedDigit()
-        .foregroundStyle(state.pausedAt != nil && !state.finished ? Palette.timer.opacity(0.5) : Palette.timer)
+        .foregroundStyle(tint)
+    }
+
+    private var tint: Color {
+        if state.finished { return .white }
+        if state.pausedAt != nil { return Palette.timer.opacity(0.5) }
+        return state.showsRest(stale: stale) ? Palette.timer : .white
     }
 }
 
@@ -251,21 +258,21 @@ private struct ValuePill: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 2) {
             Text(value)
-                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .font(.system(size: 20, weight: .semibold))
                 .monospacedDigit()
             if !unit.isEmpty {
                 Text(unit.uppercased())
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .font(.system(size: 10, weight: .semibold))
             }
         }
-        .foregroundStyle(Palette.volt)
+        .foregroundStyle(Palette.accent)
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(Palette.voltFill, in: .capsule)
+        .background(Palette.accentFill, in: .rect(cornerRadius: 8, style: .continuous))
     }
 }
 
-/// The Fitness-style bar: done sets in volt, the rest dim.
+/// Done sets in the accent color, the rest dim.
 private struct SetProgress: View {
     var done: Int
     var total: Int
@@ -274,10 +281,11 @@ private struct SetProgress: View {
         GeometryReader { proxy in
             let fraction = total > 0 ? min(1, CGFloat(done) / CGFloat(total)) : 0
             ZStack(alignment: .leading) {
-                Capsule().fill(Palette.volt.opacity(0.18))
-                Capsule().fill(Palette.volt).frame(width: max(6, proxy.size.width * fraction))
+                Rectangle().fill(Palette.accent.opacity(0.18))
+                Rectangle().fill(Palette.accent).frame(width: proxy.size.width * fraction)
             }
         }
         .frame(height: 6)
+        .clipShape(.rect(cornerRadius: 2, style: .continuous))
     }
 }

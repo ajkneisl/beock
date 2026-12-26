@@ -11,6 +11,7 @@ struct BeockApp: App {
     @State private var health = HealthService()
     @State private var sync: SyncService
     @State private var reviews = ReviewService()
+    @State private var pulses = PulseService()
     @State private var calendar = CalendarService()
     @State private var watch: PhoneWatchBridge
     @State private var restTimer = RestTimer()
@@ -44,6 +45,7 @@ struct BeockApp: App {
             .environment(health)
             .environment(sync)
             .environment(reviews)
+            .environment(pulses)
             .environment(calendar)
             .environment(watch)
             .environment(restTimer)
@@ -52,6 +54,7 @@ struct BeockApp: App {
                 guard !signedIn else { return }
                 appState = AppState()
                 reviews = ReviewService()
+                pulses = PulseService()
             }
             .task { await auth.refreshUser() }
         }

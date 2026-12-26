@@ -17,7 +17,7 @@ struct LoginView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Theme.canvas.ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 28) {
                     header
@@ -70,9 +70,9 @@ struct LoginView: View {
         VStack(spacing: 10) {
             Image(systemName: "dumbbell.fill")
                 .font(.system(size: 44, weight: .semibold))
-                .foregroundStyle(Theme.volt)
+                .foregroundStyle(Theme.accent)
             Text("Beock")
-                .font(.system(size: 40, weight: .bold, design: .rounded))
+                .font(.system(size: 40, weight: .bold))
                 .foregroundStyle(.white)
             Text("Track your lifts.")
                 .font(.title3)
@@ -112,8 +112,8 @@ struct LoginView: View {
                 Text(creating ? "Create Account" : "Sign In")
                     .font(.body.weight(.semibold))
                     .frame(maxWidth: .infinity, minHeight: 52)
-                    .foregroundStyle(.black)
-                    .background(Theme.volt, in: .rect(cornerRadius: Theme.pillRadius, style: .continuous))
+                    .foregroundStyle(Theme.onAccent)
+                    .background(Theme.accent, in: .rect(cornerRadius: Theme.pillRadius, style: .continuous))
             }
             .disabled(!canSubmit)
             .opacity(canSubmit ? 1 : 0.5)

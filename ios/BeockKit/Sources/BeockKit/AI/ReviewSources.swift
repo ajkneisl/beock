@@ -15,7 +15,8 @@ public struct ReviewSources: Sendable, Hashable {
         workouts = scored.first.map { first in
             snapshot.sessions.filter { $0.startedAt >= first.weekStart }.count
         } ?? 0
-        usesHealth = !ReviewPrompt.healthAverages(health, now: now, calendar: calendar).isEmpty
+        // The short version leaves Health out.
+        usesHealth = !compact && !ReviewPrompt.healthAverages(health, now: now, calendar: calendar).isEmpty
     }
 
     /// "6 workouts over 2 weeks", then Health when it was used.

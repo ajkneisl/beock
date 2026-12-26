@@ -49,9 +49,9 @@ struct SlotHistoryView: View {
     private var status: (String, String, Color)? {
         switch slot.advice().kind {
         case let .increase(from, to):
-            ("arrow.up", "\(from.weightString) → \(to.weightString) lb", Theme.volt)
+            ("arrow.up", "\(from.weightString) → \(to.weightString) lb", Theme.accent)
         case .hold:
-            ("equal", "Hold", .orange)
+            ("equal", "Hold", Theme.timer)
         case .repsUnknown, .firstTime:
             nil
         }
@@ -81,7 +81,7 @@ struct SlotHistoryView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
-        .background(Color.black)
+        .background(Theme.canvas)
         .navigationTitle(slot.displayName)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -89,7 +89,7 @@ struct SlotHistoryView: View {
     private func chartCard(_ visible: [SlotPoint]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                legend("Est. 1RM", Theme.volt)
+                legend("Est. 1RM", Theme.accent)
                 legend("Top weight", .secondary)
                 Spacer()
             }
@@ -102,7 +102,7 @@ struct SlotHistoryView: View {
                     ForEach(visible) { point in
                         if let e1rm = point.bestE1RM {
                             LineMark(x: .value("Date", point.date), y: .value("lb", e1rm))
-                                .foregroundStyle(Theme.volt)
+                                .foregroundStyle(Theme.accent)
                                 .interpolationMethod(.monotone)
                         }
                         PointMark(x: .value("Date", point.date), y: .value("lb", point.topWeight))
@@ -130,7 +130,7 @@ struct SlotHistoryView: View {
         VStack(alignment: .leading, spacing: 14) {
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
                 GridRow {
-                    TrainStat(label: "Weight", value: slot.currentWeight?.weightString ?? "–", unit: "lb", tint: Theme.volt)
+                    TrainStat(label: "Weight", value: slot.currentWeight?.weightString ?? "–", unit: "lb", tint: Theme.accent)
                     TrainStat(label: "Best Est. 1RM",
                               value: points.compactMap(\.bestE1RM).max().map { $0.formatted(.number.precision(.fractionLength(0))) } ?? "–",
                               unit: "lb")
@@ -146,7 +146,7 @@ struct SlotHistoryView: View {
                     .foregroundStyle(status.2)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(status.2.opacity(0.18), in: .capsule)
+                    .background(status.2.opacity(0.18), in: Theme.smallShape)
             }
         }
         .themeCard()

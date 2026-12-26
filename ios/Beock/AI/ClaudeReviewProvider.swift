@@ -28,19 +28,35 @@ struct ClaudeReviewProvider {
         }
     }
 
+    /// The review. Weighing a training log is worth the thinking, and nobody waits on it mid-set.
     func review(system: String, user: String) async throws -> ReviewDraft {
+        try await ask(system: system, user: user, schema: ReviewDraft.jsonSchema, effort: "high",
+                      maxTokens: 16000, timeout: 240)
+    }
+
+    /// The line under the Summary title.
+    func line(system: String, user: String) async throws -> String {
+        struct Answer: Decodable { var line: String }
+        let answer: Answer = try await ask(system: system, user: user, schema: PulsePrompt.jsonSchema, effort: "low",
+                                           maxTokens: 4096, timeout: 60)
+        return answer.line
+    }
+
+    private func ask<Answer: Decodable>(
+        system: String, user: String, schema: [String: Any], effort: String, maxTokens: Int, timeout: TimeInterval
+    ) async throws -> Answer {
         guard !apiKey.isEmpty else { throw ClaudeError.missingKey }
 
         let body: [String: Any] = [
             "model": model,
-            // Thinking counts toward max_tokens; the review itself is ~200 tokens.
-            "max_tokens": 4096,
+            // Mostly room for thinking, which counts toward max_tokens; the answers are short.
+            "max_tokens": maxTokens,
             "system": system,
             "messages": [["role": "user", "content": user]],
             "thinking": ["type": "adaptive"],
             "output_config": [
-                "effort": "low",
-                "format": ["type": "json_schema", "schema": ReviewDraft.jsonSchema],
+                "effort": effort,
+                "format": ["type": "json_schema", "schema": schema],
             ],
             // On a safety decline, the API retries on a fallback model inside the same call.
             "fallbacks": "default",
@@ -48,7 +64,7 @@ struct ClaudeReviewProvider {
 
         var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
         request.httpMethod = "POST"
-        request.timeoutInterval = 120
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         request.setValue("2026-10-21", forHTTPHeaderField: "anthropic-version")
@@ -66,10 +82,11 @@ struct ClaudeReviewProvider {
             throw ClaudeError.refusal(message.stopDetails?.explanation)
         }
         if message.stopReason == "max_tokens" { throw ClaudeError.truncated }
-        guard let text = message.content.first(where: { $0.type == "text" })?.text else {
+        // Any other stop can leave JSON that doesn't match the schema.
+        guard message.stopReason == "end_turn", let text = message.content.first(where: { $0.type == "text" })?.text else {
             throw ClaudeError.noContent
         }
-        return try JSONDecoder().decode(ReviewDraft.self, from: Data(text.utf8))
+        return try JSONDecoder().decode(Answer.self, from: Data(text.utf8))
     }
 
     private struct MessageResponse: Decodable {

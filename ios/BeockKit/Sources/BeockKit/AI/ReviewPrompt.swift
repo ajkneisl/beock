@@ -32,14 +32,18 @@ public struct WeeklyReviewContent: Codable, Sendable, Hashable {
         public static let exerciseWords = 6
         public static let actionWords = 6
         public static let reasonWords = 12
+        public static let keepWords = 18
     }
 
     public var headline: String
     public var summary: String
     public var wins: [String]
     public var changes: [Change]
+    /// Why the plan should stay as it is. Set instead of a change when nothing needs one.
+    public var keep: String?
 
-    public init(headline: String, summary: String, wins: [String], changes: [Change]) {
+    public init(headline: String, summary: String, wins: [String], changes: [Change], keep: String? = nil) {
+        self.keep = keep
         self.headline = headline
         self.summary = summary
         self.wins = wins
@@ -47,7 +51,7 @@ public struct WeeklyReviewContent: Codable, Sendable, Hashable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case headline, summary, wins, changes, suggestions
+        case headline, summary, wins, changes, keep, suggestions
     }
 
     /// Lenient: every field is optional so an older cached review never fails to decode.
@@ -58,6 +62,7 @@ public struct WeeklyReviewContent: Codable, Sendable, Hashable {
         summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
         wins = (try? c.decodeIfPresent([String].self, forKey: .wins)) ?? []
         changes = (try? c.decodeIfPresent([Change].self, forKey: .changes)) ?? []
+        keep = try? c.decodeIfPresent(String.self, forKey: .keep)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -66,6 +71,7 @@ public struct WeeklyReviewContent: Codable, Sendable, Hashable {
         try c.encode(summary, forKey: .summary)
         try c.encode(wins, forKey: .wins)
         try c.encode(changes, forKey: .changes)
+        try c.encodeIfPresent(keep, forKey: .keep)
     }
 
     /// Decodes a stored review. Returns nil for the old long-form format (it had `suggestions` and
@@ -99,7 +105,8 @@ public struct WeeklyReviewContent: Codable, Sendable, Hashable {
             headline: ReviewText.clean(headline, maxWords: L.headlineWords, sentence: false),
             summary: ReviewText.firstSentence(ReviewText.clean(summary, maxWords: L.summaryWords, sentence: true)),
             wins: Array(cleanWins.prefix(L.maxWins)),
-            changes: Array(cleanChanges.prefix(L.maxChanges))
+            changes: Array(cleanChanges.prefix(L.maxChanges)),
+            keep: keep.map { ReviewText.clean($0, maxWords: L.keepWords, sentence: true) }
         )
     }
 }
@@ -145,46 +152,136 @@ public typealias HealthSeries = [HealthMetric: [String: Double]]
 
 public enum ReviewPrompt {
     public static let system = """
-    You write the training review in Beock, a strength-training log. Progression rule: when every set \
-    hits the top of the rep range, add one increment and drop to the bottom. Weights are lb; "/side" \
-    means per arm or leg.
+    You are the strength coach writing the training review in Beock, a strength-training log. The \
+    person follows a fixed plan with double progression: stay at a weight until every set hits the top \
+    of the rep range, then add one increment and drop to the bottom. Weights are lb, per side where marked.
 
-    Style:
-    - Plain words. Numbers over adjectives.
-    - Never use em dashes or en dashes. Use commas or periods.
-    - No greetings, sign-offs, hedging, generic fitness tips or medical claims.
-    - Use only the data given. If it is thin, say so in the summary.
-    - Only weeks listed under Adherence count. Never call weeks before them missed or skipped: \
-    the account didn't exist yet.
+    First decide whether anything should change. Most weeks the plan is working and the right call is \
+    keep: progress comes from repeating it. Change something only when the log makes the case by itself.
 
-    Fields:
+    Pick one kind:
+    - keep: change nothing. Right when lifts are gaining reps inside their range, when a weight was just \
+    changed in the plan and hasn't been trained yet, when there are only a session or two to judge by, or \
+    when the case for a change is thin. Never invent a change to have something to say.
+    - weight: a lift under "Ready to increase weight", or one under "Too heavy" for 2 sessions running. \
+    value is the new lb from that list.
+    - reps: a lift under "Stuck", or one whose increment is too big a jump for its range. value and \
+    valueMax are the new range.
+    - sets: a muscle clearly short of work next to the others over full weeks, or a lift whose last sets \
+    are never finished. value is the new count.
+    - schedule: a day skipped in 2 or more finished weeks, moved to a free weekday.
+    - start: a day that is behind and still fits this week, when that matters more than any lift.
+
+    Weigh the evidence: 2 sessions beat 1, a main lift beats an accessory, and one bad set is noise. \
+    Don't repeat the last review's suggestion if it was done; judge how it went.
+
+    Facts:
+    - Use only the data given, and copy exercise and day names exactly.
+    - Only weeks under Adherence count. The account didn't exist before them, so never call earlier weeks missed.
+    - This week isn't over. A day marked behind can still be done, so never call it missed, and don't \
+    compare this week's totals with a whole week.
+
+    Fields, in plain words, with numbers over adjectives:
     - headline: 6 words max, like "Four Sessions, Push Up 5%".
-    - summary: one sentence, 20 words max, on how training is going lately (this week vs last when it helps).
-    - suggestion: the single most useful change for next week. The app makes it with one tap, so copy \
-    names exactly from the plan and pick one kind: weight (new lb, from "Ready to increase weight" when \
-    listed), sets (new count), reps (new range), schedule (move a day to a free weekday), start (train a \
-    day that is being missed). reason: 12 words max, like "Hit all reps 2 weeks running".
+    - summary: one sentence, 20 words max, the most telling thing in the log lately. Not a list of counts.
+    - reason: 12 words max, the evidence, like "Hit all reps 2 weeks running". For keep, why the plan \
+    should stay, like "Rows and presses both gained reps at the same weight".
+    No em or en dashes, greetings, hedging, generic fitness tips or medical claims.
     """
 
-    /// - Parameter compact: shorter context for the on-device model (smaller context window).
+    /// For the on-device model. It can't weigh a training log, so `suggestion` decides what to change
+    /// and the model only words the headline and summary.
+    public static let compactSystem = """
+    You word the short review in a strength-training log. You get what the log shows and what to do next.
+
+    - headline: 6 words max, on how the week is going.
+    - summary: one sentence, 20 words max, saying the most telling thing about the week in your own words.
+
+    Use only the names, days and numbers you are given, unchanged, and add nothing else. Speak to the \
+    person as "you". Plain words, no dashes, greetings, advice or medical claims.
+    """
+
+    /// The change the log backs most clearly: a lift that earned more weight, then one too heavy for
+    /// its range 2 sessions running. Otherwise keep the plan.
+    public static func suggestion(_ snapshot: TrainingSnapshot) -> ReviewDraft.Suggestion {
+        if let lift = readyToIncrease(snapshot).first {
+            return .init(kind: .weight, exercise: lift.name, day: lift.day, value: lift.to,
+                         reason: "Every set hit the top of the range last time")
+        }
+        if let lift = tooHeavy(snapshot).first(where: { $0.sessions > 1 }) {
+            return .init(kind: .weight, exercise: lift.name, day: lift.day, value: lift.to,
+                         reason: "Most sets under the rep range \(lift.sessions) sessions running")
+        }
+        return .init(kind: .keep, reason: keepReason(snapshot))
+    }
+
+    /// What the on-device model gets, with `compactSystem`.
+    public static func compactMessage(snapshot: TrainingSnapshot, now: Date = .now, calendar: Calendar = .beock) -> String {
+        let pulse = TrainingPulse(snapshot: snapshot, now: now, calendar: calendar)
+        let next = suggestion(snapshot)
+        let decision = next.kind == .keep ? "Keep the plan as it is. \(next.reason)"
+            : "\(next.exercise) to \(format(next.value)) lb. \(next.reason)."
+        return (["What the log shows:", "- \(pulse.lead)"] + pulse.details.map { "- \($0)" }
+            + ["What to do next: \(decision)"]).joined(separator: "\n")
+    }
+
+    /// The on-device model's review, with our own words for any it made up a number in.
+    public static func checked(
+        _ draft: ReviewDraft, against message: String, snapshot: TrainingSnapshot, now: Date = .now,
+        calendar: Calendar = .beock
+    ) -> ReviewDraft {
+        let known = PulsePrompt.numbers(in: message)
+        func isTrue(_ text: String) -> Bool { PulsePrompt.numbers(in: text).isSubset(of: known) }
+        var draft = draft
+        if !isTrue(draft.headline) { draft.headline = "This Week" }
+        if !isTrue(draft.summary) { draft.summary = TrainingPulse(snapshot: snapshot, now: now, calendar: calendar).lead }
+        return draft
+    }
+
+    /// Why nothing should change, from the log.
+    static func keepReason(_ snapshot: TrainingSnapshot) -> String {
+        let active = snapshot.slots.filter { !$0.archived && $0.dayID != nil }
+        let changed = active.filter(\.hasPlannedWeight).count
+        if changed > 1 { return "\(changed) weights were just changed. Train them before changing more." }
+        let gained = active.filter { slot in
+            guard let last = snapshot.history(for: slot.id).last?.session else { return false }
+            return LiftChanges.reps(in: last, snapshot: snapshot).contains { $0.slotID == slot.id && $0.delta > 0 }
+        }.count
+        if gained > 1 { return "\(gained) lifts gained reps at the same weight last time. Keep going." }
+        return "No lift has earned more weight yet. Keep adding reps."
+    }
+
+    /// Everything Claude gets.
+    /// - Parameter previous: what the last review suggested and whether it was done, from `describe`.
     public static func userMessage(
         snapshot: TrainingSnapshot, health: HealthSeries, now: Date = .now, calendar: Calendar = .beock,
-        compact: Bool = false
+        previous: String? = nil
     ) -> String {
         var out: [String] = []
         let fmt = Date.FormatStyle.dateTime.weekday(.abbreviated).month(.abbreviated).day()
         let thisWeek = calendar.weekStart(for: now)
         out.append("Today: \(now.formatted(fmt)). Weeks start Monday.")
 
-        // The suggestion names an exercise or day from here, so the short version has it too.
-        out.append("\n# Plan (sets×reps)")
+        out.append("\n# Where things stand")
+        out.append(contentsOf: TrainingPulse(snapshot: snapshot, now: now, calendar: calendar).facts.dropFirst())
+        if let previous { out.append("Last review: \(previous)") }
+
+        out.append("\n# Plan (sets×reps), with each lift's last sessions, newest first (weight×reps of each set)")
+        let shortDate = Date.FormatStyle.dateTime.month(.abbreviated).day()
         for day in snapshot.days {
-            let slots = snapshot.slots
-                .filter { $0.dayID == day.id && !$0.archived }
-                .sorted { $0.order < $1.order }
-                .map { "\($0.exerciseName) \($0.sets)×\($0.repMin)-\($0.repMax)" }
             let weekday = day.weekday.flatMap { (1...7).contains($0) ? ReviewDraft.weekdays[$0 - 1] : nil }
-            out.append("\(day.name)\(weekday.map { " (on \($0))" } ?? ""): \(slots.joined(separator: "; "))")
+            out.append("\(day.name)\(weekday.map { " (on \($0))" } ?? "")")
+            let slots = snapshot.slots.filter { $0.dayID == day.id && !$0.archived }.sorted { $0.order < $1.order }
+            for slot in slots {
+                var line = "  \(slot.exerciseName) \(slot.sets)×\(slot.repMin)-\(slot.repMax), +\(format(slot.increment)) lb steps"
+                if slot.hasPlannedWeight, let weight = slot.currentWeight {
+                    line += ", plan just changed to \(format(weight)) lb, not trained yet"
+                }
+                let sessions = snapshot.history(for: slot.id).suffix(5).reversed().map {
+                    "\($0.session.startedAt.formatted(shortDate)) \(describe($0.sets))"
+                }
+                out.append("\(line): \(sessions.isEmpty ? "never logged" : sessions.joined(separator: "; "))")
+            }
         }
 
         if let since = snapshot.countingSince {
@@ -193,9 +290,11 @@ public enum ReviewPrompt {
         } else {
             out.append("\n# Adherence, oldest week first")
         }
-        for week in Analytics.adherence(snapshot, weeks: adherenceWeeks(compact: compact), now: now, calendar: calendar) {
+        for week in Analytics.adherence(snapshot, weeks: adherenceWeeks(compact: false), now: now, calendar: calendar) {
             let marks = week.entries.map { "\($0.dayName)=\($0.status.rawValue)" }.joined(separator: ", ")
-            out.append("\(week.weekStart.formatted(.dateTime.month(.abbreviated).day())): \(marks)")
+            let left = week.weekStart == thisWeek
+                ? " (this week, \(week.daysLeft) day\(week.daysLeft == 1 ? "" : "s") left)" : ""
+            out.append("\(week.weekStart.formatted(.dateTime.month(.abbreviated).day()))\(left): \(marks)")
         }
 
         out.append("\n# Sets per muscle")
@@ -208,24 +307,7 @@ public enum ReviewPrompt {
             out.append("\(label): \(text.isEmpty ? "none" : text)")
         }
 
-        let days = compact ? 7 : 14
-        out.append("\n# Sessions, last \(days) days (weight×reps)")
-        let cutoff = calendar.date(byAdding: .day, value: -days, to: now) ?? now
-        for session in snapshot.sessions where session.startedAt >= cutoff {
-            let dayName = snapshot.days.first { $0.id == session.dayID }?.name ?? "Unplanned"
-            out.append("\(session.startedAt.formatted(fmt)), \(dayName)")
-            let bySlot = Dictionary(grouping: session.sets, by: \.slotID)
-            let ordered = bySlot.sorted { (snapshot.slot($0.key)?.order ?? 0) < (snapshot.slot($1.key)?.order ?? 0) }
-            for (slotID, sets) in ordered {
-                let name = snapshot.slot(slotID)?.exerciseName ?? "Unknown"
-                let detail = sets.sorted { $0.setNumber < $1.setNumber }
-                    .map { "\(format($0.weight))×\($0.reps.map(String.init) ?? "?")" }
-                    .joined(separator: " ")
-                out.append("  \(name): \(detail)")
-            }
-        }
-
-        let trend = Analytics.categoryTrend(snapshot, weeks: compact ? 4 : 8, now: now, calendar: calendar)
+        let trend = Analytics.categoryTrend(snapshot, weeks: 8, now: now, calendar: calendar)
         if !trend.isEmpty {
             out.append("\n# Strength trend (avg % change in est. 1RM, weekly)")
             for category in MovementCategory.allCases {
@@ -240,7 +322,23 @@ public enum ReviewPrompt {
             ready.forEach { out.append("\($0.name) (\($0.day)): \(format($0.from)) → \(format($0.to)) lb") }
         }
 
-        let nudges = Analytics.nudges(snapshot, now: now, calendar: calendar)
+        let heavy = tooHeavy(snapshot)
+        if !heavy.isEmpty {
+            out.append("\n# Too heavy (most sets under the rep range)")
+            heavy.forEach {
+                out.append("\($0.name) (\($0.day)): \(format($0.from)) → \(format($0.to)) lb, "
+                    + "\($0.sessions) session\($0.sessions == 1 ? "" : "s") running")
+            }
+        }
+
+        let stuck = stuck(snapshot)
+        if !stuck.isEmpty {
+            out.append("\n# Stuck (no more reps over 3 sessions at one weight)")
+            stuck.forEach { out.append("\($0.exerciseName) (\($0.dayName))") }
+        }
+
+        // Listed by name above.
+        let nudges = Analytics.nudges(snapshot, now: now, calendar: calendar).filter { $0.kind != .progressionReady }
         if !nudges.isEmpty {
             out.append("\n# Flags")
             nudges.forEach { out.append("\($0.title)") }
@@ -256,7 +354,7 @@ public enum ReviewPrompt {
         return out.joined(separator: "\n")
     }
 
-    static func adherenceWeeks(compact: Bool) -> Int { compact ? 3 : 6 }
+    static func adherenceWeeks(compact: Bool) -> Int { compact ? 2 : 6 }
 
     /// Daily averages this week and last, for each metric with data in either.
     static func healthAverages(
@@ -285,14 +383,66 @@ public enum ReviewPrompt {
     }
 
     /// Slots whose last session hit the top of the range, with the weights double progression gives.
-    static func readyToIncrease(_ snapshot: TrainingSnapshot) -> [(name: String, day: String, from: Double, to: Double)] {
-        Analytics.progressionReady(snapshot).compactMap { slot in
+    static func readyToIncrease(
+        _ snapshot: TrainingSnapshot, dayID: UUID? = nil
+    ) -> [(name: String, day: String, from: Double, to: Double)] {
+        Analytics.progressionReady(snapshot).filter { dayID == nil || $0.dayID == dayID }.compactMap { slot in
             guard let last = snapshot.history(for: slot.id).last else { return nil }
             let sets = last.sets.map { LoggedSet(weight: $0.weight, reps: $0.reps) }
             guard case let .increase(from, to) = Progression.advise(slot.target, lastSession: sets, currentWeight: nil).kind
             else { return nil }
             return (slot.exerciseName, slot.dayName, from, to)
         }
+    }
+
+    /// Lifts with most sets under the rep range at the plan's weight, one step down, and for how many
+    /// sessions in a row. Not ones whose weight was changed since.
+    static func tooHeavy(
+        _ snapshot: TrainingSnapshot
+    ) -> [(name: String, day: String, from: Double, to: Double, sessions: Int)] {
+        snapshot.slots.filter { !$0.archived && !$0.hasPlannedWeight }.compactMap { slot in
+            let short = snapshot.history(for: slot.id).reversed().prefix { entry in
+                let reps = entry.sets.compactMap(\.reps)
+                return !reps.isEmpty && reps.filter { $0 < slot.repMin }.count * 2 > reps.count
+            }
+            guard let from = short.first?.sets.map(\.weight).max(), from - slot.increment > 0 else { return nil }
+            return (slot.exerciseName, slot.dayName, from, from - slot.increment, short.count)
+        }
+    }
+
+    /// Lifts done 3 times at one weight without a rep gained.
+    static func stuck(_ snapshot: TrainingSnapshot) -> [SlotInfo] {
+        snapshot.slots.filter { slot in
+            let last = snapshot.history(for: slot.id).suffix(3).map(\.sets)
+            guard !slot.archived, !slot.hasPlannedWeight, last.count == 3,
+                  last.allSatisfy({ $0.allSatisfy { $0.reps != nil } }),
+                  Set(last.map { $0.map(\.weight).max() }).count == 1,
+                  !Progression.allSetsHitTop(slot.target, lastSession: last[2].map { LoggedSet(weight: $0.weight, reps: $0.reps) })
+            else { return false }
+            let totals = last.map { $0.compactMap(\.reps).reduce(0, +) }
+            return totals[2] <= totals[0] && totals[1] <= totals[0]
+        }
+    }
+
+    /// "205×7,6,8,6", or "145×8 130×8,8" when the weight changed between sets.
+    private static func describe(_ sets: [SetInfo]) -> String {
+        var groups: [(weight: Double, reps: [String])] = []
+        for set in sets {
+            let reps = set.reps.map(String.init) ?? "?"
+            if groups.last?.weight == set.weight {
+                groups[groups.count - 1].reps.append(reps)
+            } else {
+                groups.append((set.weight, [reps]))
+            }
+        }
+        return groups.map { "\(format($0.weight))×\($0.reps.joined(separator: ","))" }.joined(separator: " ")
+    }
+
+    /// What a review suggested, for the next one to build on: "Dec 20, Chest press 205 → 210 lb, done".
+    public static func describe(_ review: WeeklyReviewContent, from date: Date, isApplied: Bool) -> String {
+        let when = date.formatted(.dateTime.month(.abbreviated).day())
+        guard let change = review.changes.first else { return "\(when), keep the plan as is" }
+        return "\(when), \(change.exercise) \(change.action), \(isApplied ? "done" : "not done")"
     }
 
     static func format(_ value: Double) -> String {

@@ -55,7 +55,7 @@ struct SessionDetailView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
         }
-        .background(Color.black)
+        .background(Theme.canvas)
         .navigationTitle(session.day?.name ?? "Workout")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: session.notes) { session.touch() }
@@ -123,8 +123,8 @@ struct SessionDetailView: View {
 
     private func tint(_ trend: WorkoutReview.Trend) -> Color {
         switch trend {
-        case .up: Theme.volt
-        case .down: .orange
+        case .up: Theme.accent
+        case .down: Theme.caution
         case .same, .new: .secondary
         }
     }
@@ -164,9 +164,9 @@ struct SessionDetailView: View {
 
     private var summaryCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(session.startedAt.formatted(date: .abbreviated, time: .shortened))
+            Text(session.startedAt.formatted(date: .abbreviated, time: PlanFormat.hasStartTime(session) ? .shortened : .omitted))
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.volt)
+                .foregroundStyle(Theme.accent)
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
                 GridRow {
                     TrainStat(label: "Duration",
@@ -227,11 +227,11 @@ private struct SetTableRow: View {
     }
 }
 
-/// Icon in volt, text wrapping beside it.
+/// Icon in the accent color, text wrapping beside it.
 private struct SuggestionLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            configuration.icon.foregroundStyle(Theme.volt)
+            configuration.icon.foregroundStyle(Theme.accent)
             configuration.title.fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -3,7 +3,7 @@ import SwiftData
 import SwiftUI
 
 /// The review on Summary, cut to one suggestion for next week: the exercise, the change, why,
-/// and a button that makes it. Tap for the full review. Before any review exists, a Generate button.
+/// and a button that makes it, or why the plan should stay as it is. Tap for the full review. Before any review exists, a Generate button.
 struct ReviewSuggestion: View {
     @Environment(\.modelContext) private var context
     @Environment(ReviewService.self) private var reviews
@@ -41,8 +41,8 @@ struct ReviewSuggestion: View {
                                 Spacer(minLength: 8)
                             }
                             Text(change.action)
-                                .font(.system(.title3, design: .rounded).weight(.bold))
-                                .foregroundStyle(Theme.volt)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(Theme.accent)
                                 .lineLimit(1)
                         }
                         if !change.reason.isEmpty {
@@ -52,13 +52,15 @@ struct ReviewSuggestion: View {
                         }
                     }
                     ReviewActionButton(change: change)
+                } else if let keep = review.keep {
+                    KeepRow(reason: keep)
                 } else {
                     Text(review.summary)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
             } else {
-                Text("One suggestion for next week, from your training.")
+                Text("What to change next week, if anything.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 ReviewRefreshButton(compact: false)
@@ -80,7 +82,7 @@ struct ReviewSuggestion: View {
                 Text("Next Week")
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.indigo)
+            .foregroundStyle(Theme.violet)
             if let generatedAt = reviews.generatedAt {
                 Text(generatedAt.formatted(.relative(presentation: .named)))
                     .font(.subheadline)
@@ -120,7 +122,7 @@ struct ReviewDetailView: View {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Next Week")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.indigo)
+                                .foregroundStyle(Theme.violet)
                             ForEach(review.changes) { change in
                                 VStack(alignment: .leading, spacing: 3) {
                                     ChangeRow(change: change, large: true)
@@ -140,11 +142,21 @@ struct ReviewDetailView: View {
                         .themeCard()
                     }
 
+                    if review.changes.isEmpty, let keep = review.keep {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Next Week")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.violet)
+                            KeepRow(reason: keep)
+                        }
+                        .themeCard()
+                    }
+
                     if !review.wins.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Wins")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.green)
+                                .foregroundStyle(Theme.positive)
                             ForEach(review.wins, id: \.self) { WinRow(text: $0, font: .subheadline) }
                         }
                         .themeCard()
@@ -163,6 +175,7 @@ struct ReviewDetailView: View {
             .padding(.horizontal)
             .padding(.vertical, 8)
         }
+        .background(Theme.canvas)
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -223,10 +236,10 @@ private struct ReviewActionButton: View {
                 Button { perform(planChange) } label: {
                     Text(title(planChange))
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Theme.onAccent)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(Theme.volt, in: .capsule)
+                        .background(Theme.accent, in: Theme.smallShape)
                 }
                 .buttonStyle(.plain)
             }
@@ -259,6 +272,21 @@ private struct ReviewActionButton: View {
     }
 }
 
+/// "Keep the Plan", and why nothing needs changing.
+private struct KeepRow: View {
+    var reason: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Keep the Plan")
+                .font(.title3.bold())
+            Text(reason)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// "Chest press        205 → 210 lb"
 private struct ChangeRow: View {
     var change: WeeklyReviewContent.Change
@@ -282,9 +310,9 @@ private struct ChangeRow: View {
 
     private var actionText: some View {
         Text(change.action)
-            .font(.system(large ? .body : .subheadline, design: .rounded).weight(.semibold))
+            .font((large ? Font.body : .subheadline).weight(.semibold))
             .monospacedDigit()
-            .foregroundStyle(Theme.volt)
+            .foregroundStyle(Theme.accent)
             .lineLimit(1)
     }
 }
@@ -296,7 +324,7 @@ private struct WinRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(.green)
+                .foregroundStyle(Theme.positive)
             Text(text)
                 .foregroundStyle(.primary)
         }
@@ -340,10 +368,10 @@ private struct ReviewRefreshButton: View {
                     }
                 }
                 .frame(width: 30, height: 30)
-                .background(Theme.raised, in: .circle)
+                .background(Theme.raised, in: Theme.smallShape)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.indigo)
+            .foregroundStyle(Theme.violet)
             .disabled(reviews.isGenerating)
             .accessibilityLabel("Refresh Review")
         } else {
@@ -359,10 +387,10 @@ private struct ReviewRefreshButton: View {
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(Theme.raised, in: .capsule)
+                .background(Theme.raised, in: Theme.smallShape)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.indigo)
+            .foregroundStyle(Theme.violet)
             .disabled(reviews.isGenerating)
         }
     }

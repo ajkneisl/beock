@@ -15,15 +15,15 @@ struct WatchExerciseListSheet: View {
                 ForEach(model.slots) { slot in
                     let isFocused = slot.id == model.focusedSlot?.id
                     ExerciseRow(model: model, slot: slot, isFocused: isFocused) { jump(to: slot) }
-                        .listItemTint(isFocused ? WatchTheme.voltFill : nil)
+                        .listItemTint(isFocused ? WatchTheme.accentFill : WatchTheme.raised)
                         .swipeActions(edge: .leading) {
                             Button("Move Up", systemImage: "arrow.up") { move(slot, by: -1) }
-                                .tint(.blue)
+                                .tint(WatchTheme.accent)
                                 .disabled(slot.id == model.slots.first?.id)
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button("Move Down", systemImage: "arrow.down") { move(slot, by: 1) }
-                                .tint(.blue)
+                                .tint(WatchTheme.accent)
                                 .disabled(slot.id == model.slots.last?.id)
                         }
                 }
@@ -58,13 +58,15 @@ private struct ExerciseRow: View {
     private var done: Int { model.sets(for: slot).count }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            // Plain buttons, so each part of the row takes its own taps.
-            Button(action: onJump) { title }
-                .buttonStyle(.plain)
-            setDots
+        // The list's own button style: with a plain one the button keeps the hold, so the row can't be
+        // picked up to move it, and letting go jumps to the exercise.
+        Button(action: onJump) {
+            VStack(alignment: .leading, spacing: 4) {
+                title
+                setDots
+            }
+            .padding(.vertical, 4)
         }
-        .padding(.vertical, 4)
     }
 
     private var title: some View {
@@ -75,12 +77,12 @@ private struct ExerciseRow: View {
                         .font(.system(size: 11, weight: .bold))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
-                        .foregroundStyle(.purple)
-                        .background(Color.purple.opacity(0.25), in: .capsule)
+                        .foregroundStyle(WatchTheme.violet)
+                        .background(WatchTheme.violet.opacity(0.25), in: .rect(cornerRadius: 4, style: .continuous))
                 }
                 Text(slot.name)
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(isFocused ? WatchTheme.volt : .primary)
+                    .foregroundStyle(isFocused ? WatchTheme.accent : .primary)
                     .lineLimit(2)
             }
             Text(detail)
@@ -99,7 +101,7 @@ private struct ExerciseRow: View {
             HStack(spacing: 3) {
                 ForEach(0..<max(slot.sets, done), id: \.self) { index in
                     Image(systemName: index < done ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(index < done ? WatchTheme.volt : Color.secondary)
+                        .foregroundStyle(index < done ? WatchTheme.accent : Color.secondary)
                 }
             }
             Text("\(done)/\(slot.sets)")

@@ -17,7 +17,7 @@ struct DayListView: View {
                             } label: {
                                 ResumeRow(model: model)
                             }
-                            .listItemTint(WatchTheme.voltFill)
+                            .listItemTint(WatchTheme.accentFill)
                         }
                         ForEach(plan.days) { day in
                             Button {
@@ -25,6 +25,7 @@ struct DayListView: View {
                             } label: {
                                 DayRow(day: day)
                             }
+                            .listItemTint(WatchTheme.raised)
                             .disabled(store.session != nil)
                         }
                     }
@@ -32,7 +33,7 @@ struct DayListView: View {
                     VStack(spacing: 8) {
                         Image(systemName: "iphone")
                             .font(.title2)
-                            .foregroundStyle(WatchTheme.volt)
+                            .foregroundStyle(WatchTheme.accent)
                         Text("Open Beock on iPhone to send your plan.")
                             .font(.footnote)
                             .multilineTextAlignment(.center)
@@ -74,7 +75,7 @@ private struct ResumeRow: View {
         VStack(alignment: .leading, spacing: 2) {
             Label("Workout", systemImage: "figure.strengthtraining.traditional")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(WatchTheme.volt)
+                .foregroundStyle(WatchTheme.accent)
             Text(model.day.name)
                 .font(.system(size: 20, weight: .semibold))
                 .lineLimit(1)
@@ -95,9 +96,9 @@ private struct DayRow: View {
         VStack(alignment: .leading, spacing: 2) {
             Image(systemName: "figure.strengthtraining.traditional")
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(WatchTheme.volt)
+                .foregroundStyle(WatchTheme.accent)
                 .frame(width: 30, height: 30)
-                .background(WatchTheme.voltFill, in: .circle)
+                .background(WatchTheme.accentFill, in: WatchTheme.smallShape)
                 .padding(.bottom, 2)
             Text(day.name)
                 .font(.system(size: 20, weight: .semibold))

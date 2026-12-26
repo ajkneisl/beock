@@ -50,17 +50,17 @@ struct SessionSummaryView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Done")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.volt)
+                            .foregroundStyle(Theme.accent)
                         Text(summary.title)
-                            .font(.system(size: 34, weight: .bold, design: .rounded))
+                            .font(.system(size: 34, weight: .bold))
                     }
                     .padding(.top, 24)
 
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
-                        tile("Time", ElapsedFormat.string(summary.duration, hundredths: false), "", Theme.timer)
-                        tile("Sets", "\(summary.sets)", "", Theme.volt)
-                        tile("Volume", summary.volume.formatted(.number.precision(.fractionLength(0))), "lb", Theme.volt)
-                        tile("PRs", "\(summary.records)", "", Theme.volt)
+                        tile("Time", ElapsedFormat.string(summary.duration, hundredths: false), "", .primary)
+                        tile("Sets", "\(summary.sets)", "", Theme.accent)
+                        tile("Volume", summary.volume.formatted(.number.precision(.fractionLength(0))), "lb", Theme.accent)
+                        tile("PRs", "\(summary.records)", "", Theme.accent)
                     }
 
                     if !summary.lifts.isEmpty {
@@ -79,7 +79,7 @@ struct SessionSummaryView: View {
                                         .foregroundStyle(.secondary)
                                     Image(systemName: "arrow.up")
                                         .font(.subheadline.weight(.bold))
-                                        .foregroundStyle(Theme.volt)
+                                        .foregroundStyle(Theme.accent)
                                 }
                                 .frame(minHeight: 48)
                                 if lift.id != summary.lifts.last?.id {
@@ -103,10 +103,10 @@ struct SessionSummaryView: View {
             } label: {
                 Text("Done")
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(maxWidth: .infinity)
                     .frame(height: 64)
-                    .background(Theme.volt, in: .capsule)
+                    .background(Theme.accent, in: Theme.controlShape)
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 8)
@@ -132,9 +132,9 @@ struct SessionSummaryView: View {
                     ForEach(1...10, id: \.self) { value in
                         Button { score = score == value ? nil : value } label: {
                             Text("\(value)")
-                                .font(.system(.subheadline, design: .rounded).weight(.bold))
+                                .font(.subheadline.weight(.bold))
                                 .frame(maxWidth: .infinity, minHeight: 40)
-                                .foregroundStyle((score ?? 0) >= value ? Color.black : .secondary)
+                                .foregroundStyle((score ?? 0) >= value ? Theme.onAccent : .secondary)
                                 .background((score ?? 0) >= value ? tint(score!) : Theme.raised,
                                             in: .rect(cornerRadius: 10, style: .continuous))
                         }
@@ -152,9 +152,9 @@ struct SessionSummaryView: View {
 
         private func tint(_ score: Int) -> Color {
             switch score {
-            case ...3: .green
-            case 4...6: Theme.volt
-            case 7...8: .orange
+            case ...3: Theme.positive
+            case 4...6: Theme.accent
+            case 7...8: Theme.caution
             default: .red
             }
         }

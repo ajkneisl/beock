@@ -14,7 +14,9 @@ final class ReviewService {
     /// Bumped when what a review is written from changes, so older cached ones are dropped.
     /// 2: attendance counts only from the week the account was created.
     /// 3: the suggestion carries the change its button makes.
-    private static let reviewVersion = 3
+    /// 4: a day that passed this week is behind, not skipped.
+    /// 5: the review can leave the plan as it is.
+    private static let reviewVersion = 5
     private static let reviewVersionKey = "review.version"
 
     /// Loads the latest review. Old long-form reviews are ignored so the screen offers a new one.
@@ -50,12 +52,11 @@ final class ReviewService {
             let draft: ReviewDraft
             switch settings.aiProvider {
             case .claude:
-                let user = ReviewPrompt.userMessage(snapshot: snapshot, health: health)
+                let user = ReviewPrompt.userMessage(snapshot: snapshot, health: health, previous: previous(in: context))
                 draft = try await ClaudeReviewProvider(apiKey: settings.claudeAPIKey, model: settings.claudeModel)
                     .review(system: ReviewPrompt.system, user: user)
             case .apple:
-                let user = ReviewPrompt.userMessage(snapshot: snapshot, health: health, compact: true)
-                draft = try await AppleReviewProvider().review(system: ReviewPrompt.system, user: user)
+                draft = try await AppleReviewProvider().review(snapshot: snapshot)
             }
             let content = try draft.resolved(in: context)
 
@@ -71,6 +72,13 @@ final class ReviewService {
         } catch {
             lastError = error.localizedDescription
         }
+    }
+
+    /// The last review's suggestion and whether it was done, so the next one builds on it.
+    private func previous(in context: ModelContext) -> String? {
+        guard let current, let generatedAt else { return nil }
+        let isApplied = current.changes.first?.planChange?.isApplied(in: context, since: generatedAt) ?? false
+        return ReviewPrompt.describe(current, from: generatedAt, isApplied: isApplied)
     }
 
     /// True when there is no review yet, or a workout finished after it was written.

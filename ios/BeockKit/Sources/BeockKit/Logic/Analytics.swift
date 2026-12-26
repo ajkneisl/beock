@@ -16,7 +16,9 @@ extension Calendar {
 }
 
 public enum DayStatus: String, Sendable, Hashable {
-    case done, skipped, upcoming
+    /// `behind`: its weekday has passed, but the week isn't over, so it can still be done.
+    /// `skipped`: the week ended without it.
+    case done, skipped, behind, upcoming
 }
 
 public struct WeekAdherence: Sendable, Hashable, Identifiable {
@@ -25,15 +27,33 @@ public struct WeekAdherence: Sendable, Hashable, Identifiable {
         public var dayName: String
         public var status: DayStatus
         public var sessionDates: [Date]
+        /// The day it's planned for in this week, nil when unscheduled.
+        public var scheduled: Date?
         public var id: UUID { dayID }
     }
 
     public var weekStart: Date
     public var entries: [Entry]
+    /// Days still free to train on, today included until something is logged. 0 once the week is over.
+    public var daysLeft: Int
     public var id: Date { weekStart }
 
     public var doneCount: Int { entries.filter { $0.status == .done }.count }
     public var skippedCount: Int { entries.filter { $0.status == .skipped }.count }
+
+    public var skipped: [Entry] { entries.filter { $0.status == .skipped } }
+    public var behind: [Entry] { entries.filter { $0.status == .behind } }
+    /// Workouts that can still be done this week.
+    public var remaining: [Entry] { entries.filter { $0.status == .behind || $0.status == .upcoming } }
+    /// More workouts than days left, at one a day: they no longer all fit.
+    public var isShortOnDays: Bool { remaining.count > daysLeft }
+
+    /// What to train next: the workout planned for today, then the one furthest behind, then the
+    /// soonest, then unscheduled ones in plan order. Nil when the week is done.
+    public func next(on date: Date, calendar: Calendar = .beock) -> Entry? {
+        remaining.first { $0.scheduled.map { calendar.isDate($0, inSameDayAs: date) } ?? false }
+            ?? remaining.min { ($0.scheduled ?? .distantFuture) < ($1.scheduled ?? .distantFuture) }
+    }
 }
 
 public struct SlotPoint: Sendable, Hashable, Identifiable {
@@ -88,22 +108,27 @@ public enum Analytics {
                   firstWeek.map({ start >= $0 }) ?? true
             else { return nil }
             let inWeek = snapshot.sessions.filter { $0.startedAt >= start && $0.startedAt < end }
+            var daysLeft = 0
+            if offset == 0 {
+                daysLeft = calendar.dateComponents([.day], from: today, to: end).day ?? 0
+                if inWeek.contains(where: { $0.startedAt >= today }) { daysLeft -= 1 }
+            }
             let entries = snapshot.days.map { day -> WeekAdherence.Entry in
                 let dates = inWeek.filter { $0.dayID == day.id }.map(\.startedAt)
+                let scheduled = day.weekday.flatMap { date(of: $0, inWeekStarting: start, calendar: calendar) }
                 let status: DayStatus
                 if !dates.isEmpty {
                     status = .done
                 } else if offset > 0 {
                     status = .skipped
-                } else if let weekday = day.weekday, let scheduled = date(of: weekday, inWeekStarting: start, calendar: calendar),
-                          scheduled < today {
-                    status = .skipped
+                } else if let scheduled, scheduled < today {
+                    status = .behind
                 } else {
                     status = .upcoming
                 }
-                return .init(dayID: day.id, dayName: day.name, status: status, sessionDates: dates)
+                return .init(dayID: day.id, dayName: day.name, status: status, sessionDates: dates, scheduled: scheduled)
             }
-            return WeekAdherence(weekStart: start, entries: entries)
+            return WeekAdherence(weekStart: start, entries: entries, daysLeft: daysLeft)
         }
     }
 

@@ -16,6 +16,8 @@ struct PlanView: View {
     @State private var showSchedule = false
     @State private var showAddDay = false
     @State private var newDayName = ""
+    @State private var renaming: PlanDay?
+    @State private var renameText = ""
     @State private var blockedDeletion: PlanDay?
 
     var body: some View {
@@ -50,6 +52,15 @@ struct PlanView: View {
                 Button("Add") { addDay() }
             }
             .alert(
+                "Rename Day",
+                isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
+                presenting: renaming
+            ) { day in
+                TextField("Name", text: $renameText)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") { rename(day) }
+            }
+            .alert(
                 "Can't delete \(blockedDeletion?.name ?? "day")",
                 isPresented: Binding(get: { blockedDeletion != nil }, set: { if !$0 { blockedDeletion = nil } })
             ) {
@@ -68,7 +79,7 @@ struct PlanView: View {
                 } label: {
                     Label("Resume \(active.day?.name ?? "Workout")", systemImage: "play.fill")
                 }
-                .buttonStyle(VoltCapsuleStyle())
+                .buttonStyle(AccentButtonStyle())
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
@@ -83,7 +94,12 @@ struct PlanView: View {
                 .cardRow()
                 .swipeActions(edge: .leading) {
                     Button("Start", systemImage: "play.fill") { start(day) }
-                        .tint(Theme.volt)
+                        .tint(Theme.accent)
+                    Button("Rename", systemImage: "pencil") { startRenaming(day) }
+                        .tint(.gray)
+                }
+                .contextMenu {
+                    Button("Rename", systemImage: "pencil") { startRenaming(day) }
                 }
             }
             .onMove(perform: moveDays)
@@ -91,7 +107,7 @@ struct PlanView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Color.black)
+        .background(Theme.canvas)
     }
 
     private var emptyState: some View {
@@ -104,7 +120,7 @@ struct PlanView: View {
                 newDayName = ""
                 showAddDay = true
             }
-            .buttonStyle(VoltCapsuleStyle(compact: true))
+            .buttonStyle(AccentButtonStyle(compact: true))
         }
     }
 
@@ -123,6 +139,18 @@ struct PlanView: View {
         guard !name.isEmpty else { return }
         let day = PlanDay(name: name, order: (days.map(\.order).max() ?? 0) + 1)
         context.insert(day)
+        try? context.save()
+        watch.sendPlan(context: context)
+    }
+
+    private func startRenaming(_ day: PlanDay) {
+        renameText = day.name
+        renaming = day
+    }
+
+    private func rename(_ day: PlanDay) {
+        guard day.rename(to: renameText) else { return }
+        calendar.updateTitle(for: day)
         try? context.save()
         watch.sendPlan(context: context)
     }
@@ -167,7 +195,7 @@ private struct DayCard: View {
                 Text(day.name)
                     .font(.title3.bold())
                     .lineLimit(1)
-                Text(summary(slots))
+                summary(slots)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -177,16 +205,16 @@ private struct DayCard: View {
                         Text("\(ready) ready to go up")
                     }
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Theme.volt)
+                    .foregroundStyle(Theme.accent)
                 }
             }
             Spacer(minLength: 8)
             Button(action: onStart) {
                 Image(systemName: "play.fill")
                     .font(.headline)
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Theme.onAccent)
                     .frame(width: 44, height: 44)
-                    .background(Theme.volt, in: .circle)
+                    .background(Theme.accent, in: Theme.controlShape)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(canStart ? "Start \(day.name)" : "Resume")
@@ -194,13 +222,13 @@ private struct DayCard: View {
         .contentShape(.rect)
     }
 
-    private func summary(_ slots: [PlanSlot]) -> String {
+    /// "5 exercises · ~60 min · [calendar] Mon". The time of day is on the day's page.
+    private func summary(_ slots: [PlanSlot]) -> Text {
         var parts = ["\(slots.count) exercise\(slots.count == 1 ? "" : "s")"]
         let minutes = PlanFormat.minutes(day)
         if minutes > 0 { parts.append("~\(minutes) min") }
-        if let schedule = ScheduleFormat.short(weekday: day.weekday, minuteOfDay: day.minuteOfDay) {
-            parts.append(schedule)
-        }
-        return parts.joined(separator: " · ")
+        let text = parts.joined(separator: " · ")
+        guard let weekday = ScheduleFormat.short(weekday: day.weekday) else { return Text(text) }
+        return Text("\(text) · \(Image(systemName: "calendar")) \(weekday)")
     }
 }

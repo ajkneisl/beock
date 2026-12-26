@@ -38,7 +38,7 @@ struct HistoryView: View {
                 case .exercises: exercisesContent
                 }
             }
-            .background(Color.black)
+            .background(Theme.canvas)
             .navigationTitle("History")
             .navigationDestination(for: WorkoutSession.self) { SessionDetailView(session: $0) }
             .navigationDestination(for: PlanSlot.self) { SlotHistoryView(slot: $0) }
@@ -161,10 +161,13 @@ private struct SessionCard: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 TrainCardLabel(title: session.day?.name ?? "Workout")
+                    .layoutPriority(1)
                 Spacer()
-                Text(session.startedAt.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                Text(PlanFormat.when(session))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
             HStack {
                 TrainStat(label: "Time", value: PlanFormat.minutes(session).map(String.init) ?? "–", unit: "min", size: 22)

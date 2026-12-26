@@ -70,7 +70,7 @@ struct ReviewDraftTests {
         #expect(move.planChange?.isApplied(in: context, since: .now) == true)
     }
 
-    @Test func impossibleSuggestionsFallBackToOneThatWorks() throws {
+    @Test func impossibleSuggestionsFallBackToWhatTheLogBacks() throws {
         let bad: [ReviewDraft.Suggestion] = [
             .init(kind: .weight, exercise: "Bench", day: "Push", value: 210, reason: "r"),
             .init(kind: .weight, exercise: "Chest press", value: 500, reason: "r"),
@@ -83,8 +83,36 @@ struct ReviewDraftTests {
             let change = try resolve(suggestion)
             #expect(change.planChange == .weight(slotID: press.id, from: 205, to: 210))
         }
+        // With the increase already in the plan there's nothing left to change.
         press.setTargetWeight(210)
-        #expect(try resolve(bad[0]).planChange == .start(dayID: legs.id))
+        let kept = try ReviewDraft(headline: "H", summary: "S.", suggestion: bad[0]).resolved(in: context)
+        #expect(kept.changes.isEmpty)
+        #expect(kept.keep?.isEmpty == false)
+    }
+
+    @Test func keepChangesNothing() throws {
+        // Even with a lift ready for more weight: the model's call.
+        let review = try ReviewDraft(headline: "H", summary: "S.", suggestion: .init(kind: .keep, reason: "Weights just changed"))
+            .resolved(in: context)
+        #expect(review.changes.isEmpty)
+        #expect(review.keep == "Weights just changed.")
+        #expect(WeeklyReviewContent.decodeCached(try JSONEncoder().encode(review)) == review)
+        #expect(ReviewPrompt.describe(review, from: .now, isApplied: false).hasSuffix("keep the plan as is"))
+    }
+
+    @Test func weightChangesHaveToBeEarned() throws {
+        func change(_ value: Double) throws -> WeeklyReviewContent.Change? {
+            try ReviewDraft(headline: "H", summary: "S.", suggestion: .init(kind: .weight, exercise: "Chest press", value: value, reason: "r"))
+                .resolved(in: context).changes.first
+        }
+        // 9 reps on the last set: neither ready for more nor too heavy.
+        press.logs.first { $0.setNumber == 3 }?.reps = 9
+        #expect(try change(210) == nil)
+        #expect(try change(200) == nil)
+        // Short of the range: one step down is fair.
+        press.logs.first { $0.setNumber == 3 }?.reps = 5
+        #expect(try change(200)?.planChange == .weight(slotID: press.id, from: 205, to: 200))
+        #expect(try change(210) == nil)
     }
 
     @Test func startCountsOnceTheWorkoutIsFinished() throws {

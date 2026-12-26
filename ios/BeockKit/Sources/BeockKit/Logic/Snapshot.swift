@@ -32,11 +32,13 @@ public struct SlotInfo: Sendable, Hashable, Identifiable {
     public var archived: Bool
     /// The next weight is already set in the plan, so the last session no longer calls for one.
     public var hasPlannedWeight: Bool
+    /// The working weight: the plan's when it's newer than the last session, else the last one logged.
+    public var currentWeight: Double?
 
     public init(
         id: UUID, dayID: UUID?, dayName: String, exerciseName: String, muscle: Muscle, order: Int,
         sets: Int, repMin: Int, repMax: Int, increment: Double = 5, archived: Bool = false,
-        hasPlannedWeight: Bool = false
+        hasPlannedWeight: Bool = false, currentWeight: Double? = nil
     ) {
         self.id = id
         self.dayID = dayID
@@ -50,6 +52,7 @@ public struct SlotInfo: Sendable, Hashable, Identifiable {
         self.increment = increment
         self.archived = archived
         self.hasPlannedWeight = hasPlannedWeight
+        self.currentWeight = currentWeight
     }
 
     public var target: ProgressionTarget {
@@ -154,7 +157,7 @@ extension SlotInfo {
             id: slot.id, dayID: slot.day?.id, dayName: slot.day?.name ?? "", exerciseName: slot.displayName,
             muscle: slot.exercise?.muscle ?? .chest, order: slot.order, sets: slot.sets, repMin: slot.repMin,
             repMax: slot.repMax, increment: slot.exercise?.increment ?? 5, archived: slot.archived,
-            hasPlannedWeight: slot.hasPlannedWeight
+            hasPlannedWeight: slot.hasPlannedWeight, currentWeight: slot.currentWeight
         )
     }
 }

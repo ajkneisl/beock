@@ -4,54 +4,103 @@ import SwiftUI
 
 // MARK: - This week
 
-/// Sessions and sets against the plan, and which days are done.
+/// Sessions and sets against the plan, which days are done or behind, and how last week ended.
 struct WeekCard: View {
     var summary: TrainingSummary
 
-    private var sessionTint: Color { Theme.volt }
-    private var setTint: Color { .cyan }
+    private var sessionTint: Color { Theme.accent }
+    private var setTint: Color { Theme.violet }
 
     var body: some View {
         let sessionProgress = Double(summary.doneSessions) / Double(max(summary.plannedSessions, 1))
         let setProgress = Double(summary.setsThisWeek) / Double(max(summary.plannedSets, 1))
 
         Card {
-            CardLabel(title: "This Week", tint: sessionTint, chevron: false)
+            CardLabel(title: "This Week", tint: sessionTint, trailing: daysLeft, chevron: false)
 
-            HStack(alignment: .center) {
-                VStack(alignment: .leading, spacing: 4) {
-                    RingRow(tint: sessionTint, value: "\(summary.doneSessions)/\(summary.plannedSessions)", unit: "sessions")
-                    RingRow(tint: setTint, value: "\(summary.setsThisWeek)/\(summary.plannedSets)", unit: "sets")
-                }
-                Spacer(minLength: 12)
-                RingStack(rings: [(sessionProgress, sessionTint), (setProgress, setTint)],
-                          lineWidth: 11, gap: 2)
-                    .frame(width: 76, height: 76)
+            HStack(spacing: 16) {
+                ProgressColumn(tint: sessionTint, value: "\(summary.doneSessions)/\(summary.plannedSessions)",
+                               unit: "sessions", progress: sessionProgress)
+                ProgressColumn(tint: setTint, value: "\(summary.setsThisWeek)/\(summary.plannedSets)",
+                               unit: "sets", progress: setProgress)
             }
 
             DayDots(entries: summary.week?.entries ?? [])
+
+            if let note {
+                Text(note.text)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(note.tint)
+            }
+            if let last = summary.lastWeek {
+                Divider().overlay(Theme.hairline)
+                LastWeekRow(week: last)
+            }
         }
+    }
+
+    /// "3 days left", while there is something left to do.
+    private var daysLeft: String? {
+        guard let week = summary.week, !week.remaining.isEmpty, week.daysLeft > 0 else { return nil }
+        return "\(week.daysLeft) day\(week.daysLeft == 1 ? "" : "s") left"
+    }
+
+    /// Only when the week needs attention: the workouts no longer fit, or one is behind.
+    private var note: (text: String, tint: Color)? {
+        guard let week = summary.week else { return nil }
+        if week.isShortOnDays {
+            let count = week.remaining.count
+            let days = week.daysLeft == 0 ? ", no days left" : " for \(week.daysLeft) day\(week.daysLeft == 1 ? "" : "s")"
+            return ("\(count) workout\(count == 1 ? "" : "s") left\(days)", Theme.caution)
+        }
+        guard !week.behind.isEmpty else { return nil }
+        return ("Behind on \(week.behind.map(\.dayName).formatted(.list(type: .and)))", Theme.timer)
     }
 }
 
-private struct RingRow: View {
-    var tint: Color
-    var value: String
-    var unit: String
+/// "Last Week 2/3        Missed Legs"
+private struct LastWeekRow: View {
+    var week: WeekAdherence
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Circle().fill(tint).frame(width: 9, height: 9)
-                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
+            Text("Last Week")
+                .foregroundStyle(.secondary)
+            Text("\(week.doneCount)/\(week.entries.count)")
+                .fontWeight(.semibold)
+                .monospacedDigit()
+            Spacer(minLength: 8)
+            Text(week.skipped.isEmpty
+                ? "All done" : "Missed \(week.skipped.map(\.dayName).formatted(.list(type: .and)))")
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .font(.subheadline)
+    }
+}
+
+/// "3/5 SESSIONS" over its bar.
+private struct ProgressColumn: View {
+    var tint: Color
+    var value: String
+    var unit: String
+    var progress: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value)
-                    .font(.system(.title3, design: .rounded).weight(.semibold))
+                    .font(.title2.weight(.semibold))
                     .monospacedDigit()
                 Text(unit.uppercased())
-                    .font(.system(.caption, design: .rounded).weight(.bold))
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(tint)
             }
-            .foregroundStyle(tint)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            ProgressBar(progress: progress, tint: tint)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -64,7 +113,7 @@ private struct DayDots: View {
                 VStack(spacing: 4) {
                     Image(systemName: entry.status.symbol)
                         .font(.title3)
-                        .foregroundStyle(entry.status == .done ? Theme.volt : entry.status.tint)
+                        .foregroundStyle(entry.status == .done ? Theme.accent : entry.status.tint)
                     Text(entry.dayName)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -72,6 +121,8 @@ private struct DayDots: View {
                         .minimumScaleFactor(0.6)
                 }
                 .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(entry.dayName), \(entry.status.label)")
             }
         }
     }
@@ -83,7 +134,7 @@ private struct DayDots: View {
 struct StrengthCard: View {
     var summary: TrainingSummary
 
-    private let tint = Color.orange
+    private let tint = Theme.timer
 
     var body: some View {
         Card {
@@ -100,10 +151,10 @@ struct StrengthCard: View {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                                     Text(lift.current.weightString)
-                                        .font(.system(.title3, design: .rounded).weight(.semibold))
+                                        .font(.title3.weight(.semibold))
                                         .monospacedDigit()
                                     Text("LB")
-                                        .font(.system(.caption, design: .rounded).weight(.semibold))
+                                        .font(.caption.weight(.semibold))
                                         .foregroundStyle(.secondary)
                                 }
                                 if let change = lift.change {
@@ -137,7 +188,7 @@ private struct ChangeBadge: View {
                 .font(.footnote.weight(.semibold))
                 .monospacedDigit()
         }
-        .foregroundStyle(flat ? Color.secondary : (up ? Color.green : Color.red))
+        .foregroundStyle(flat ? Color.secondary : (up ? Theme.positive : Theme.caution))
     }
 }
 
@@ -150,7 +201,7 @@ struct ConnectHealthCard: View {
 
     var body: some View {
         Card {
-            CardLabel(title: "Health", systemImage: "heart.fill", tint: .pink, chevron: false)
+            CardLabel(title: "Health", systemImage: "heart.fill", tint: Theme.rose, chevron: false)
             Text("See heart rate, activity and weight at the top.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -164,8 +215,8 @@ struct ConnectHealthCard: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
-                    .background(Color.pink.opacity(0.2), in: .capsule)
-                    .foregroundStyle(.pink)
+                    .background(Theme.rose.opacity(0.18), in: Theme.controlShape)
+                    .foregroundStyle(Theme.rose)
             }
             .buttonStyle(.plain)
             .disabled(!health.isAvailable)

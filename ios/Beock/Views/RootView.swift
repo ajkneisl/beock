@@ -29,7 +29,7 @@ struct RootView: View {
         .fullScreenCover(item: $appState.activeSession) { session in
             SessionView(session: session)
         }
-        // Health/Fitness look: black canvas with dark cards everywhere.
+        // The theme is dark only.
         .preferredColorScheme(.dark)
         .onOpenURL { appState.handle(url: $0, context: context) }
         .task {

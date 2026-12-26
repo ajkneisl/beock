@@ -5,7 +5,8 @@ import SwiftData
 /// against the plan and turns it into a change the app can make.
 public struct ReviewDraft: Codable, Sendable, Hashable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
-        case weight, sets, reps, schedule, start
+        /// `keep`: change nothing.
+        case keep, weight, sets, reps, schedule, start
     }
 
     public struct Suggestion: Codable, Sendable, Hashable {
@@ -58,25 +59,37 @@ public struct ReviewDraft: Codable, Sendable, Hashable {
                 "additionalProperties": false,
                 "required": ["kind", "exercise", "day", "value", "valueMax", "weekday", "reason"],
                 "properties": [
-                    "kind": ["type": "string", "enum": Kind.allCases.map(\.rawValue)],
+                    "kind": ["type": "string", "enum": Kind.allCases.map(\.rawValue),
+                             "description": "keep when nothing should change."],
                     "exercise": ["type": "string", "description": "Exact exercise name for weight, sets and reps, else empty."],
-                    "day": ["type": "string", "description": "Exact plan day name."],
+                    "day": ["type": "string", "description": "Exact plan day name. Empty for keep."],
                     "value": ["type": "number", "description": "weight: new lb. sets: new set count. reps: new bottom of the range. Else 0."],
                     "valueMax": ["type": "number", "description": "reps: new top of the range. Else 0."],
                     "weekday": ["type": "string", "enum": [""] + weekdays, "description": "schedule: the new weekday. Else empty."],
-                    "reason": ["type": "string", "description": "12 words max, with a number."],
+                    "reason": ["type": "string", "description": "12 words max, the evidence."],
                 ],
             ],
         ],
     ] }
 
     /// The review to show. When the model's suggestion can't be carried out (unknown exercise,
-    /// impossible weight, nothing to change), one worked out from the plan takes its place.
+    /// impossible weight, nothing to change), a lift that earned more weight takes its place, or else
+    /// the plan stays as it is.
     public func resolved(in context: ModelContext) throws -> WeeklyReviewContent {
+        if suggestion.kind == .keep {
+            let reason = suggestion.reason.trimmingCharacters(in: .whitespacesAndNewlines)
+            return WeeklyReviewContent(headline: headline, summary: summary, wins: [], changes: [],
+                                       keep: reason.isEmpty ? try Self.keepReason(in: context) : reason).sanitized()
+        }
         let days = try context.fetch(FetchDescriptor<PlanDay>(sortBy: [SortDescriptor(\.order)]))
         let change = Self.change(for: suggestion, days: days) ?? Self.fallback(days: days)
-        return WeeklyReviewContent(headline: headline, summary: summary, wins: [], changes: change.map { [$0] } ?? [])
+        return WeeklyReviewContent(headline: headline, summary: summary, wins: [], changes: change.map { [$0] } ?? [],
+                                   keep: change == nil ? try Self.keepReason(in: context) : nil)
             .sanitized()
+    }
+
+    private static func keepReason(in context: ModelContext) throws -> String {
+        ReviewPrompt.keepReason(try TrainingSnapshot(context: context))
     }
 
     private static func same(_ a: String, _ b: String) -> Bool {
@@ -98,6 +111,8 @@ public struct ReviewDraft: Codable, Sendable, Hashable {
         case .start:
             guard let day, !day.activeSlots.isEmpty else { return nil }
             return .init(exercise: day.name, action: "Train it next", reason: s.reason, planChange: .start(dayID: day.id))
+        case .keep:
+            return nil
         case .weight, .sets, .reps:
             break
         }
@@ -120,7 +135,7 @@ public struct ReviewDraft: Codable, Sendable, Hashable {
             guard low >= 1, high >= low, high <= 50, low != slot.repMin || high != slot.repMax else { return nil }
             return .init(exercise: slot.displayName, action: "\(range(slot.repMin, slot.repMax)) → \(range(low, high)) reps",
                          reason: s.reason, planChange: .reps(slotID: slot.id, min: low, max: high))
-        case .schedule, .start:
+        case .keep, .schedule, .start:
             return nil
         }
     }
@@ -129,6 +144,13 @@ public struct ReviewDraft: Codable, Sendable, Hashable {
 
     private static func weightChange(_ slot: PlanSlot, to value: Double, reason: String) -> WeeklyReviewContent.Change? {
         guard value > 0, let current = slot.currentWeight else { return nil }
+        // The log has to back it: up only once every set hit the top of the range, down only when a set
+        // fell short of it. A weight just changed in the plan gets trained first.
+        if value > current {
+            guard slot.advice().isIncrease else { return nil }
+        } else {
+            guard !slot.hasPlannedWeight, slot.lastSessionSets.contains(where: { ($0.reps ?? .max) < slot.repMin }) else { return nil }
+        }
         // The last set may have been a lighter one: an increase counts from the top weight.
         let from = if case let .increase(top, _) = slot.advice().kind { top } else { current }
         let steps = slot.exercise?.weightSteps ?? WeightSteps(start: 0, step: 5)
@@ -142,7 +164,7 @@ public struct ReviewDraft: Codable, Sendable, Hashable {
                      planChange: .weight(slotID: slot.id, from: from, to: to))
     }
 
-    /// The first exercise ready for more weight, else the day trained longest ago.
+    /// The first exercise ready for more weight.
     private static func fallback(days: [PlanDay]) -> WeeklyReviewContent.Change? {
         for slot in days.flatMap(\.activeSlots) {
             guard case let .increase(_, to) = slot.advice().kind,
@@ -150,10 +172,6 @@ public struct ReviewDraft: Codable, Sendable, Hashable {
             else { continue }
             return change
         }
-        func last(_ day: PlanDay) -> Date? { day.slots.flatMap(\.logs).map(\.completedAt).max() }
-        guard let day = days.filter({ !$0.activeSlots.isEmpty })
-            .min(by: { (last($0) ?? .distantPast) < (last($1) ?? .distantPast) }) else { return nil }
-        let reason = last(day).map { "Last trained \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? "Not trained yet"
-        return .init(exercise: day.name, action: "Train it next", reason: reason, planChange: .start(dayID: day.id))
+        return nil
     }
 }

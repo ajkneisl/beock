@@ -17,6 +17,7 @@ enum LocalStore {
         deleteAll(WeeklyReview.self, in: context)
         deleteAll(PendingDeletion.self, in: context)
         try? context.save()
+        PulseService.clearCache()
     }
 
     /// Mark every finished row dirty so the next sync uploads it to the current account.

@@ -2,11 +2,13 @@ import BeockKit
 import SwiftData
 import SwiftUI
 
-/// Home, modeled on the Health app's Summary: metric chips, today's workout as the title, one
+/// Home: metric chips, today's workout as the title, one
 /// suggestion for next week, then this week and strength.
 struct SummaryView: View {
     @Environment(\.modelContext) private var context
     @Environment(HealthService.self) private var health
+    @Environment(AppSettings.self) private var settings
+    @Environment(PulseService.self) private var pulses
 
     @Query(sort: \PlanDay.order) private var days: [PlanDay]
     @Query(sort: \WorkoutSession.startedAt) private var sessions: [WorkoutSession]
@@ -30,6 +32,9 @@ struct SummaryView: View {
         let active = activeSession
         let next = nextDay
         let today = summary.today(nextDayName: next?.name, active: active)
+        // During a workout the line counts sets instead.
+        let pulse = active == nil ? summary.pulse : nil
+        let detail = pulse.flatMap { pulses.line(for: $0, title: today.title) } ?? today.detail
 
         NavigationStack {
             ScrollView {
@@ -37,7 +42,7 @@ struct SummaryView: View {
                     SummaryChips(summary: summary)
                         .padding(.horizontal, -16)
 
-                    DayTitle(title: today.title, detail: today.detail, action: today.action,
+                    DayTitle(title: today.title, detail: detail, action: today.action,
                              active: active, next: next) { showSettings = true }
                         .padding(.top, 2)
                         .padding(.bottom, 4)
@@ -59,7 +64,7 @@ struct SummaryView: View {
                 .padding(.bottom, 32)
             }
             .scrollIndicators(.hidden)
-            .background(Color.black.ignoresSafeArea())
+            .background(Theme.canvas.ignoresSafeArea())
             // No title: the values and the review are the top of the screen.
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showSettings) { SettingsView() }
@@ -70,6 +75,9 @@ struct SummaryView: View {
         }
         .onAppear(perform: reload)
         .onChange(of: dataKey) { reload() }
+        .task(id: [settings.aiProvider.rawValue, pulse.map { PulseService.key($0, title: today.title) }]) {
+            if let pulse { await pulses.refresh(pulse, title: today.title, settings: settings) }
+        }
     }
 
     private func reload() {
@@ -101,6 +109,9 @@ private struct DayTitle: View {
                     Text(detail)
                         .font(.title3)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .contentTransition(.opacity)
+                        .animation(.default, value: detail)
                 }
                 Spacer(minLength: 8)
                 Button(action: onSettings) {
@@ -117,8 +128,8 @@ private struct DayTitle: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 14)
-                        .foregroundStyle(.black)
-                        .background(Theme.volt, in: .capsule)
+                        .foregroundStyle(Theme.onAccent)
+                        .background(Theme.accent, in: Theme.controlShape)
                 }
                 .buttonStyle(.plain)
             }
@@ -142,7 +153,7 @@ private struct DayTitle: View {
 
 // MARK: - Chips
 
-/// Compact pills across the top, like Health's "Fitness 10,278 Steps".
+/// Compact tiles across the top: an icon, a label and the latest value.
 private struct SummaryChips: View {
     @Environment(HealthService.self) private var health
     var summary: TrainingSummary
@@ -151,9 +162,8 @@ private struct SummaryChips: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 if summary.plannedSessions > 0 {
-                    Chip(title: "Week", value: "\(summary.doneSessions)/\(summary.plannedSessions)", tint: Theme.volt) {
-                        ProgressRing(progress: Double(summary.doneSessions) / Double(summary.plannedSessions),
-                                     tint: Theme.volt, lineWidth: 4)
+                    Chip(title: "Week", value: "\(summary.doneSessions)/\(summary.plannedSessions)", tint: Theme.accent) {
+                        Image(systemName: "calendar").font(.system(size: 15, weight: .semibold))
                     }
                 }
                 ForEach(HealthMetric.summaryPills) { metric in

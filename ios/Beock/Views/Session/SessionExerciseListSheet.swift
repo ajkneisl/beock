@@ -28,17 +28,17 @@ struct SessionExerciseListSheet: View {
                         setDots(slot)
                     }
                     .buttonStyle(.plain)
-                    .listRowBackground(slot.id == focusedSlotID ? Theme.voltFill : Theme.card)
+                    .listRowBackground(slot.id == focusedSlotID ? Theme.accentFill : Theme.card)
                     .swipeActions {
                         let isSkipped = skipped.contains(slot.id)
                         Button(isSkipped ? "Unskip" : "Skip") { onToggleSkip(slot) }
-                            .tint(isSkipped ? .gray : .orange)
+                            .tint(isSkipped ? .gray : Theme.caution)
                     }
                 }
                 .onMove(perform: onMove)
             }
             .scrollContentBackground(.hidden)
-            .background(Color.black)
+            .background(Theme.canvas)
             .navigationTitle("Exercises")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -58,11 +58,11 @@ struct SessionExerciseListSheet: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     if let group = slot.supersetGroup {
-                        SessionTag(text: group, tint: .purple)
+                        SessionTag(text: group, tint: Theme.violet)
                     }
                     Text(slot.displayName)
                         .font(.headline)
-                        .foregroundStyle(slot.id == focusedSlotID ? Theme.volt : .primary)
+                        .foregroundStyle(slot.id == focusedSlotID ? Theme.accent : .primary)
                         .lineLimit(1)
                 }
                 HStack(spacing: 6) {
@@ -92,7 +92,7 @@ struct SessionExerciseListSheet: View {
         return HStack(spacing: 3) {
             ForEach(0..<max(count, done), id: \.self) { index in
                 Image(systemName: index < done ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(index < done ? Theme.volt : Color.secondary)
+                    .foregroundStyle(index < done ? Theme.accent : Color.secondary)
             }
         }
         .font(.subheadline)
